@@ -1,0 +1,24 @@
+# 编译产物
+*.exe
+*.dll
+*.pdb
+
+# 截图 / 临时图片
+*.png
+*.jpg
+*.jpeg
+*.bmp
+
+# IDE
+.vs/
+bin/
+obj/
+*.user
+*.suo
+
+# 缓存
+*.dat
+
+# 系统
+Thumbs.db
+Desktop.ini
