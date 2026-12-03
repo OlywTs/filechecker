@@ -20,6 +20,9 @@ namespace FileArchaeologist
         List<Rectangle> _chips = new List<Rectangle>();
         Rectangle _btn;
         Rectangle _btnClear;
+        Rectangle _btnBig;
+        bool _bigDialog;                              // 查找大文件弹窗
+        Rectangle _dlgRect, _dlgInput, _dlgOk, _dlgCancel;
         Rectangle _areaTl;
         Rectangle _areaPnl;
         int _scrollY;
@@ -39,6 +42,18 @@ namespace FileArchaeologist
         FileItem _ctxItem;
         int _dots;
         int _rowYBase;
+
+        // 大文件查找
+        bool _bigMode;                          // 是否处于大文件视图
+        bool _bigScanning;
+        Scanner _bigScanner;
+        List<FileItem> _bigFiles = new List<FileItem>();
+        string _bigThresh = "100";              // 阈值（MB）
+        bool _editingBig;
+        int _bigScroll;
+        int _bigSel = -1;
+        string _bigRoot = "";
+        long _bigTotalBytes;
 
         public MainForm()
         {
@@ -83,6 +98,7 @@ namespace FileArchaeologist
             FormClosing += delegate
             {
                 if (_scanner != null) _scanner.Cancelled = true;
+                if (_bigScanner != null) _bigScanner.Cancelled = true;
                 _tick.Stop();
             };
 
@@ -206,6 +222,53 @@ namespace FileArchaeologist
             Invalidate();
         }
 
+        void StartBigScan()
+        {
+            if (_scanning || _bigScanning) return;
+            long mb;
+            if (!long.TryParse(_bigThresh, out mb) || mb <= 0) { mb = 100; _bigThresh = "100"; }
+            if (mb > 1024 * 1024) { mb = 1024 * 1024; _bigThresh = mb.ToString(); }
+            long bytes = mb * 1024L * 1024L;
+
+            _bigScanning = true;
+            _bigMode = true;
+            _bigFiles.Clear();
+            _bigScroll = 0;
+            _bigSel = -1;
+            _bigRoot = _root;
+            _bigTotalBytes = 0;
+            _bigScanner = new Scanner(_root, bytes);
+            var th = new Thread(new ThreadStart(delegate
+            {
+                ScanResult r = _bigScanner.Run();
+                try { BeginInvoke(new Action(delegate { OnBigScanDone(r); })); }
+                catch { }
+            }));
+            th.IsBackground = true;
+            th.Start();
+            _tick.Start();
+            Invalidate();
+        }
+
+        void OnBigScanDone(ScanResult r)
+        {
+            _bigScanning = false;
+            _tick.Stop();
+            if (_bigScanner != null && _bigScanner.Cancelled)
+            {
+                Invalidate();
+                return;
+            }
+            _bigScanner = null;
+            if (r != null)
+            {
+                _bigFiles = r.BigFiles;
+                _bigTotalBytes = 0;
+                foreach (var it in _bigFiles) _bigTotalBytes += it.Size;
+            }
+            Invalidate();
+        }
+
         void BuildLayers()
         {
             _layers.Clear();
@@ -309,12 +372,19 @@ namespace FileArchaeologist
         void OnMove(object sender, MouseEventArgs e)
         {
             _mx = e.X; _my = e.Y;
-            _hoverLayer = HitLayer(e.X, e.Y);
+            _hoverLayer = _bigMode ? -1 : HitLayer(e.X, e.Y);
             Invalidate();
         }
 
         void OnWheel(object sender, MouseEventArgs e)
         {
+            if (_bigMode)
+            {
+                _bigScroll -= e.Delta > 0 ? 120 : -120;
+                if (_bigScroll < 0) _bigScroll = 0;
+                Invalidate();
+                return;
+            }
             if (_areaPnl.Contains(e.Location))
             {
                 _fileScroll -= e.Delta > 0 ? 78 : -78;
@@ -333,26 +403,70 @@ namespace FileArchaeologist
         {
             if (e.Button == MouseButtons.Left)
             {
+                if (_bigDialog)
+                {
+                    if (_dlgOk.Contains(e.Location))
+                    {
+                        _bigDialog = false;
+                        _editingBig = false;
+                        if (!_scanning && !_bigScanning) _tick.Stop();
+                        StartBigScan();
+                    }
+                    else if (_dlgCancel.Contains(e.Location) || !_dlgRect.Contains(e.Location))
+                    {
+                        _bigDialog = false;
+                        _editingBig = false;
+                        if (!_scanning && !_bigScanning) _tick.Stop();
+                        Invalidate();
+                    }
+                    return;
+                }
                 if (_btn.Contains(e.Location))
                 {
                     if (_scanning && _scanner != null) _scanner.Cancelled = true;
+                    else if (_bigScanning && _bigScanner != null) _bigScanner.Cancelled = true;
+                    else if (_bigMode) _bigMode = false;
                     else StartScan(_root);
                     Invalidate();
-                    return;
-                }
-                if (_btnClear.Contains(e.Location))
-                {
-                    ClearCache();
                     return;
                 }
                 for (int i = 0; i < _chips.Count; i++)
                 {
                     if (_chips[i].Contains(e.Location))
                     {
-                        if (!_scanning) { _root = _roots[i]; _data = null; _layers.Clear(); StartScan(_root); }
+                        if (!_scanning) { _bigMode = false; _root = _roots[i]; _data = null; _layers.Clear(); StartScan(_root); }
                         Invalidate();
                         return;
                     }
+                }
+
+                if (_bigMode)
+                {
+                    int bi = HitBigFile(e.Y);
+                    if (bi >= 0)
+                    {
+                        _bigSel = bi;
+                        _ctxItem = _bigFiles[bi];
+                        Invalidate();
+                    }
+                    return;
+                }
+
+                if (_btnBig.Contains(e.Location))
+                {
+                    if (!_scanning)
+                    {
+                        _bigDialog = true;
+                        _editingBig = true;
+                        if (!_scanning && !_bigScanning) _tick.Start();
+                        Invalidate();
+                    }
+                    return;
+                }
+                if (_btnClear.Contains(e.Location))
+                {
+                    ClearCache();
+                    return;
                 }
 
                 int hit = HitLayer(e.X, e.Y);
@@ -390,8 +504,27 @@ namespace FileArchaeologist
             return idx;
         }
 
+        int HitBigFile(int my)
+        {
+            int listTop = 74 + 32;
+            int listBottom = ClientSize.Height - 46;
+            int rowH = 40;
+            if (my < listTop || my > listBottom) return -1;
+            int idx = (my - listTop + _bigScroll) / rowH;
+            if (idx < 0 || idx >= _bigFiles.Count) return -1;
+            int ry = listTop + idx * rowH - _bigScroll;
+            if (my < ry || my > ry + rowH) return -1;
+            return idx;
+        }
+
         void OnDouble(object sender, MouseEventArgs e)
         {
+            if (_bigMode)
+            {
+                int bi = HitBigFile(e.Y);
+                if (bi >= 0) OpenFile(_bigFiles[bi]);
+                return;
+            }
             if (_selLayer < 0 || _selLayer >= _layers.Count) return;
             int idx = RowAt(e.Y);
             if (idx >= 0) OpenFile(_layers[_selLayer].Items[idx]);
@@ -403,7 +536,16 @@ namespace FileArchaeologist
         {
             if (e.Button == MouseButtons.Right)
             {
-                if (_selLayer >= 0 && _selLayer < _layers.Count && _areaPnl.Contains(e.Location))
+                if (_bigMode)
+                {
+                    int bi = HitBigFile(e.Y);
+                    if (bi >= 0)
+                    {
+                        _ctxItem = _bigFiles[bi];
+                        _ctx.Show(this, e.Location);
+                    }
+                }
+                else if (_selLayer >= 0 && _selLayer < _layers.Count && _areaPnl.Contains(e.Location))
                 {
                     int idx = RowAt(e.Y);
                     if (idx >= 0)
@@ -414,6 +556,50 @@ namespace FileArchaeologist
                 }
             }
             base.OnMouseUp(e);
+        }
+
+        protected override void OnKeyPress(KeyPressEventArgs e)
+        {
+            if (_editingBig)
+            {
+                if (char.IsDigit(e.KeyChar) && _bigThresh.Length < 7)
+                {
+                    _bigThresh += e.KeyChar;
+                    Invalidate();
+                }
+                e.Handled = true;
+            }
+            base.OnKeyPress(e);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (_editingBig)
+            {
+                if (e.KeyCode == Keys.Back)
+                {
+                    if (_bigThresh.Length > 0) _bigThresh = _bigThresh.Substring(0, _bigThresh.Length - 1);
+                    Invalidate();
+                    e.Handled = true;
+                }
+                else if (e.KeyCode == Keys.Enter)
+                {
+                    _editingBig = false;
+                    _bigDialog = false;
+                    if (!_scanning && !_bigScanning) _tick.Stop();
+                    StartBigScan();
+                    e.Handled = true;
+                }
+                else if (e.KeyCode == Keys.Escape)
+                {
+                    _editingBig = false;
+                    _bigDialog = false;
+                    if (!_scanning && !_bigScanning) _tick.Stop();
+                    Invalidate();
+                    e.Handled = true;
+                }
+            }
+            base.OnKeyDown(e);
         }
     }
 }

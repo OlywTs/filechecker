@@ -26,10 +26,18 @@ namespace FileArchaeologist
                 g.FillRectangle(tb, rc);
 
             DrawToolbar(g);
-            DrawTimeline(g);
-            DrawPanel(g);
+            if (_bigMode)
+            {
+                DrawBigFiles(g);
+            }
+            else
+            {
+                DrawTimeline(g);
+                DrawPanel(g);
+            }
             DrawStatus(g);
-            DrawHover(g);
+            if (!_bigMode) DrawHover(g);
+            if (_bigDialog) DrawBigDialog(g);
         }
 
         void DrawToolbar(Graphics g)
@@ -37,8 +45,10 @@ namespace FileArchaeologist
             _chips.Clear();
             int x = 24, y = 18;
             // 盘符按钮排到右侧按钮区前就停，避免叠到按钮上
-            int limit = ClientSize.Width - 152 - 16;
-            if (_data != null && !_scanning) limit = ClientSize.Width - 264 - 16;
+            int limit;
+            if (_bigMode) limit = ClientSize.Width - 152 - 16;
+            else if (_data != null && !_scanning) limit = ClientSize.Width - 432 - 16;
+            else limit = ClientSize.Width - 244 - 16;
 
             foreach (var r in _roots)
             {
@@ -68,29 +78,47 @@ namespace FileArchaeologist
                 x += w + 8;
             }
 
-            // 清除缓存按钮（有缓存且非扫描时显示）
-            if (_data != null && !_scanning)
+            // 找大文件按钮（大文件视图下隐藏）
+            if (!_bigMode)
             {
-                _btnClear = new Rectangle(ClientSize.Width - 264, y, 104, 30);
-                using (var path = RoundRect(_btnClear, 5))
+                _btnBig = new Rectangle(ClientSize.Width - 244, y, 88, 30);
+                using (var path = RoundRect(_btnBig, 5))
                 {
                     using (var br = new SolidBrush(P.Panel)) g.FillPath(br, path);
                     using (var pn = new Pen(P.Line)) g.DrawPath(pn, path);
-                    TextRenderer.DrawText(g, "清除缓存", _fBody, _btnClear, P.InkSoft,
+                    TextRenderer.DrawText(g, "找大文件", _fBody, _btnBig, P.InkSoft,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                }
+
+                // 清除缓存按钮（有缓存且非扫描时显示）
+                if (_data != null && !_scanning)
+                {
+                    _btnClear = new Rectangle(ClientSize.Width - 432, y, 104, 30);
+                    using (var path = RoundRect(_btnClear, 5))
+                    {
+                        using (var br = new SolidBrush(P.Panel)) g.FillPath(br, path);
+                        using (var pn = new Pen(P.Line)) g.DrawPath(pn, path);
+                        TextRenderer.DrawText(g, "清除缓存", _fBody, _btnClear, P.InkSoft,
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                    }
+                }
+                else
+                {
+                    _btnClear = Rectangle.Empty;
                 }
             }
             else
             {
+                _btnBig = Rectangle.Empty;
                 _btnClear = Rectangle.Empty;
             }
 
             _btn = new Rectangle(ClientSize.Width - 152, y, 128, 30);
             using (var path = RoundRect(_btn, 5))
             {
-                using (var br = new SolidBrush(_scanning ? Color.FromArgb(120, 110, 92) : P.Accent))
+                using (var br = new SolidBrush(_scanning || _bigScanning ? Color.FromArgb(120, 110, 92) : P.Accent))
                     g.FillPath(br, path);
-                string txt = _scanning ? "取消扫描" : (_data == null ? "开始挖掘" : "重新扫描");
+                string txt = (_scanning || _bigScanning) ? "取消扫描" : (_bigMode ? "返回考古" : (_data == null ? "开始挖掘" : "重新扫描"));
                 TextRenderer.DrawText(g, txt, _fBody, _btn, Color.White,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             }
@@ -245,6 +273,167 @@ namespace FileArchaeologist
             g.Clip = oldClip;
         }
 
+        void DrawBigFiles(Graphics g)
+        {
+            int x = 24;
+            int w = ClientSize.Width - 48;
+            int top = 74;
+
+            TextRenderer.DrawText(g, "大文件", _fHead, new Point(x, top), P.Ink, TextFormatFlags.NoPrefix);
+            string sub = "≥ " + _bigThresh + " MB · " + _bigRoot;
+            TextRenderer.DrawText(g, sub, _fSmall, new Point(x + 96, top + 3), P.InkFaint, TextFormatFlags.NoPrefix);
+
+            if (!_bigScanning && _bigFiles.Count > 0)
+            {
+                string cnt = _bigFiles.Count.ToString("N0") + " 个 · 共 " + FmtSize(_bigTotalBytes);
+                TextRenderer.DrawText(g, cnt, _fSmall, new Rectangle(x + 96 + 210, top, w - 96 - 210, 20), P.Accent,
+                    TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            }
+
+            int listTop = top + 32;
+            int listBottom = ClientSize.Height - 46;
+            int listH = listBottom - listTop;
+            int rowH = 40;
+
+            if (_bigScanning)
+            {
+                string dots = new string('.', _dots);
+                string sc = _bigScanner != null ? _bigScanner.Scanned.ToString("N0") : "0";
+                TextRenderer.DrawText(g, "正在扫描大文件" + dots + " · 已扫 " + sc + " 个文件",
+                    _fBody, new Rectangle(x, listTop + 40, w, 26), P.InkSoft,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
+                return;
+            }
+            if (_bigFiles.Count == 0)
+            {
+                TextRenderer.DrawText(g, "没有找到 ≥ " + _bigThresh + " MB 的文件。",
+                    _fBody, new Rectangle(x, listTop + 40, w, 26), P.InkFaint,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
+                return;
+            }
+
+            int count = _bigFiles.Count;
+            int maxScroll = Math.Max(0, count * rowH - listH);
+            if (_bigScroll > maxScroll) _bigScroll = maxScroll;
+            if (_bigScroll < 0) _bigScroll = 0;
+
+            var vis = new Rectangle(x - 6, listTop, w + 12, listH);
+
+            for (int i = 0; i < count; i++)
+            {
+                int ry = listTop + i * rowH - _bigScroll;
+                if (ry + rowH < listTop || ry > listBottom) continue;
+                var it = _bigFiles[i];
+                bool sel = (i == _bigSel);
+
+                var rowR = Rectangle.Intersect(new Rectangle(x - 6, ry, w + 12, rowH), vis);
+                if (sel)
+                    using (var br = new SolidBrush(Color.FromArgb(34, P.Accent.R, P.Accent.G, P.Accent.B)))
+                        g.FillRectangle(br, rowR);
+                else if (i % 2 == 0)
+                    using (var br = new SolidBrush(Color.FromArgb(20, 160, 140, 100)))
+                        g.FillRectangle(br, rowR);
+
+                // 类型徽章
+                var brc = Rectangle.Intersect(new Rectangle(x + 8, ry + 12, 48, 16), vis);
+                if (!brc.IsEmpty)
+                {
+                    using (var path = RoundRect(brc, 3))
+                    {
+                        using (var br = new SolidBrush(Color.FromArgb(28, Types.Colors[it.Type].R, Types.Colors[it.Type].G, Types.Colors[it.Type].B)))
+                            g.FillPath(br, path);
+                        using (var pn = new Pen(Color.FromArgb(120, Types.Colors[it.Type].R, Types.Colors[it.Type].G, Types.Colors[it.Type].B)))
+                            g.DrawPath(pn, path);
+                    }
+                    TextRenderer.DrawText(g, Types.Names[it.Type], _fSmall,
+                        new Rectangle(brc.X, brc.Y, brc.Width, brc.Height), Types.Colors[it.Type],
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                }
+
+                // 第一行：文件名 + 大小
+                var nr = Rectangle.Intersect(new Rectangle(x + 64, ry + 3, w - 64 - 180, 20), vis);
+                if (!nr.IsEmpty)
+                    TextRenderer.DrawText(g, it.Name, _fBody, nr, P.Ink,
+                        TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
+                var sr = Rectangle.Intersect(new Rectangle(x + w - 176, ry + 3, 160, 20), vis);
+                if (!sr.IsEmpty)
+                    TextRenderer.DrawText(g, FmtSize(it.Size), _fNum, sr, P.Accent,
+                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+
+                // 第二行：路径 + 日期
+                var pr = Rectangle.Intersect(new Rectangle(x + 64, ry + 22, w - 64 - 92, 16), vis);
+                if (!pr.IsEmpty)
+                    TextRenderer.DrawText(g, it.Path, _fSmall, pr, P.InkFaint,
+                        TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
+                var dr = Rectangle.Intersect(new Rectangle(x + w - 88, ry + 22, 76, 16), vis);
+                if (!dr.IsEmpty)
+                    TextRenderer.DrawText(g, it.MTime.ToString("yyyy-MM-dd"), _fSmall, dr, P.InkFaint,
+                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+
+            if (maxScroll > 0)
+            {
+                int barH = Math.Max(24, (int)(listH * (listH / (double)(count * rowH))));
+                int barY = listTop + (int)((listH - barH) * (_bigScroll / (double)maxScroll));
+                using (var br = new SolidBrush(Color.FromArgb(70, 160, 140, 100)))
+                    g.FillRectangle(br, ClientSize.Width - 30, barY, 3, barH);
+            }
+        }
+
+        void DrawBigDialog(Graphics g)
+        {
+            using (var br = new SolidBrush(Color.FromArgb(110, 40, 32, 20)))
+                g.FillRectangle(br, 0, 0, ClientSize.Width, ClientSize.Height);
+
+            int dw = 420, dh = 230;
+            int dx = (ClientSize.Width - dw) / 2;
+            int dy = (ClientSize.Height - dh) / 2 - 30;
+            _dlgRect = new Rectangle(dx, dy, dw, dh);
+
+            using (var path = RoundRect(_dlgRect, 12))
+            {
+                using (var br = new SolidBrush(P.Paper1)) g.FillPath(br, path);
+                using (var pn = new Pen(P.Line)) g.DrawPath(pn, path);
+            }
+
+            TextRenderer.DrawText(g, "查找大文件", _fHead, new Point(dx + 30, dy + 26), P.Ink, TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, "找出大于多少 MB 的文件？", _fSmall, new Point(dx + 30, dy + 60), P.InkFaint, TextFormatFlags.NoPrefix);
+
+            _dlgInput = new Rectangle(dx + 30, dy + 96, 160, 36);
+            using (var path = RoundRect(_dlgInput, 6))
+            {
+                using (var br = new SolidBrush(Color.White)) g.FillPath(br, path);
+                using (var pn = new Pen(P.Accent)) g.DrawPath(pn, path);
+            }
+            var numR = new Rectangle(_dlgInput.X + 10, _dlgInput.Y, _dlgInput.Width - 16, 36);
+            TextRenderer.DrawText(g, _bigThresh, _fNum, numR, P.Ink,
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, "MB", _fBody, new Rectangle(dx + 198, dy + 96, 44, 36), P.InkSoft,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            if (_dots % 2 == 0)
+            {
+                int cx = numR.Right + 2;
+                using (var pn = new Pen(P.Ink)) g.DrawLine(pn, cx, _dlgInput.Y + 8, cx, _dlgInput.Y + 28);
+            }
+
+            _dlgOk = new Rectangle(dx + 30, dy + 158, 110, 38);
+            using (var path = RoundRect(_dlgOk, 6))
+            {
+                using (var br = new SolidBrush(P.Accent)) g.FillPath(br, path);
+            }
+            TextRenderer.DrawText(g, "确定", _fBody, _dlgOk, Color.White,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+
+            _dlgCancel = new Rectangle(dx + 152, dy + 158, 110, 38);
+            using (var path = RoundRect(_dlgCancel, 6))
+            {
+                using (var br = new SolidBrush(P.Panel)) g.FillPath(br, path);
+                using (var pn = new Pen(P.Line)) g.DrawPath(pn, path);
+            }
+            TextRenderer.DrawText(g, "取消", _fBody, _dlgCancel, P.InkSoft,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+
         void DrawReport(Graphics g, int x, int y, int w)
         {
             TextRenderer.DrawText(g, "考古报告", _fHead, new Point(x, y), P.Ink, TextFormatFlags.NoPrefix);
@@ -396,7 +585,16 @@ namespace FileArchaeologist
             int h = ClientSize.Height;
             using (var pn = new Pen(P.Line)) g.DrawLine(pn, 24, h - 46, ClientSize.Width - 24, h - 46);
             string left;
-            if (_scanning && _scanner != null)
+            if (_bigScanning && _bigScanner != null)
+            {
+                string dots = new string('.', _dots);
+                left = "正在扫描大文件 · " + _bigRoot + " · 已扫 " + _bigScanner.Scanned.ToString("N0") + " 个文件" + dots;
+            }
+            else if (_bigMode)
+            {
+                left = "大文件视图 · ≥ " + _bigThresh + " MB · " + _bigRoot;
+            }
+            else if (_scanning && _scanner != null)
             {
                 string dots = new string('.', _dots);
                 left = "正在扫描 " + _root + " · 已扫 " + _scanner.Scanned.ToString("N0") + " 个文件" + dots;
@@ -413,7 +611,7 @@ namespace FileArchaeologist
             TextRenderer.DrawText(g, left, _fSmall, new Rectangle(24, h - 38, ClientSize.Width - 240, 22),
                 P.InkFaint, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
 
-            string right = "左键挖层 · 双击开文件 · 右键定位";
+            string right = _bigMode ? "双击开文件 · 右键定位" : "左键挖层 · 双击开文件 · 右键定位";
             TextRenderer.DrawText(g, right, _fSmall, new Rectangle(ClientSize.Width - 340, h - 38, 316, 22),
                 P.InkFaint, TextFormatFlags.Right | TextFormatFlags.NoPrefix);
         }

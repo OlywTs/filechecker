@@ -33,6 +33,7 @@ namespace FileArchaeologist
         public Dictionary<int, DayBucket> Days = new Dictionary<int, DayBucket>();
         public List<FileItem> Oldest = new List<FileItem>();
         public List<FileItem> Biggest = new List<FileItem>();
+        public List<FileItem> BigFiles = new List<FileItem>();
     }
 
     class Layer
@@ -53,5 +54,6 @@ namespace FileArchaeologist
         public Dictionary<int, DayBucket> Days = new Dictionary<int, DayBucket>();
         public List<FileItem> Oldest = new List<FileItem>();
         public List<FileItem> Biggest = new List<FileItem>();
+        public List<FileItem> BigFiles = new List<FileItem>();
     }
 }

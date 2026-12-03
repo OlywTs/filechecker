@@ -21,11 +21,12 @@ namespace FileArchaeologist
         };
 
         string _root;
+        long _minSize;                          // >0 表示只收集不小于该字节数的大文件
         object _sync = new object();
         Queue<string> _q = new Queue<string>();
         int _pending;
 
-        public Scanner(string root) { _root = root; }
+        public Scanner(string root, long minSize = 0) { _root = root; _minSize = minSize; }
 
         public ScanResult Run()
         {
@@ -78,6 +79,15 @@ namespace FileArchaeologist
             if (result.Oldest.Count > 20) result.Oldest.RemoveRange(20, result.Oldest.Count - 20);
             result.Biggest.Sort(CompareBig);
             if (result.Biggest.Count > 20) result.Biggest.RemoveRange(20, result.Biggest.Count - 20);
+
+            if (_minSize > 0)
+            {
+                var big = new List<FileItem>();
+                foreach (var st in states) big.AddRange(st.BigFiles);
+                big.Sort(CompareBig);
+                if (big.Count > 2000) big.RemoveRange(2000, big.Count - 2000);
+                result.BigFiles = big;
+            }
 
             foreach (var kv in result.Days)
             {
@@ -135,6 +145,19 @@ namespace FileArchaeologist
                         DateTime mt = f.LastWriteTime;
                         string ext = System.IO.Path.GetExtension(f.Name);
                         int type = Types.Classify(ext);
+
+                        if (_minSize > 0)
+                        {
+                            if (len >= _minSize)
+                            {
+                                var it = new FileItem();
+                                it.Path = f.FullName; it.Size = len; it.MTime = mt; it.Type = type;
+                                st.BigFiles.Add(it);
+                            }
+                            Interlocked.Increment(ref Scanned);
+                            continue;
+                        }
+
                         int day = mt.Year * 10000 + mt.Month * 100 + mt.Day;
 
                         DayBucket b;
