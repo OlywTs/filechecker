@@ -27,21 +27,34 @@ namespace FileArchaeologist
         Rectangle _areaPnl;
         int _scrollY;
         int _fileScroll;
-        int _hoverLayer = -1;
         int _selLayer = -1;
         int _selFile = -1;
+        List<Band> _bands = new List<Band>();          // 连续岩石块的时间分段
+        bool _pinActive;                               // 点击钉是否激活
+        DateTime _pinTime;                             // 钉对应的时间
         int _contentH;
-        int _mx = -1, _my = -1;
         List<int> _top = new List<int>();
         List<int> _hgt = new List<int>();
         List<int> _rowY = new List<int>();
         Bitmap _noise;
+        Bitmap _strata;      // 嵌在 exe 里的岩石材质（已调成暖赭石）
+        Bitmap _rockBg;      // 烘焙好的整块岩层长图（渐变+材质+层理+化石）
+        int _rockBgW = -1, _rockBgH = -1;
+        Bitmap _paperBg;     // 烘焙好的纸面底图（渐变+噪点）
+        int _paperW = -1, _paperH = -1;
         Font _fTitle, _fHead, _fBody, _fSmall, _fMono, _fNum;
         System.Windows.Forms.Timer _tick;
         ContextMenuStrip _ctx;
         FileItem _ctxItem;
         int _dots;
         int _rowYBase;
+
+        // 布局常量（标签列 / 列表行高）
+        const int LabelW = 92;
+        const int RowH = 30;
+
+        // 拖动日期判定线
+        bool _drag;
 
         // 大文件查找
         bool _bigMode;                          // 是否处于大文件视图
@@ -66,14 +79,16 @@ namespace FileArchaeologist
                      ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             DoubleBuffered = true;
 
-            _fTitle = new Font("Georgia", 15f, FontStyle.Regular);
-            _fHead = new Font("Microsoft YaHei", 11.5f, FontStyle.Bold);
-            _fBody = new Font("Microsoft YaHei", 9f, FontStyle.Regular);
-            _fSmall = new Font("Microsoft YaHei", 8f, FontStyle.Regular);
-            _fMono = new Font("Consolas", 8.5f, FontStyle.Regular);
-            _fNum = new Font("Consolas", 9f, FontStyle.Regular);
+            // 字体一律用像素单位：任何 DPI 下尺寸一致，不会撑破按像素写死的布局
+            _fTitle = new Font("Georgia", 20f, FontStyle.Regular, GraphicsUnit.Pixel);
+            _fHead = new Font("Microsoft YaHei", 15f, FontStyle.Bold, GraphicsUnit.Pixel);
+            _fBody = new Font("Microsoft YaHei", 12f, FontStyle.Regular, GraphicsUnit.Pixel);
+            _fSmall = new Font("Microsoft YaHei", 10.5f, FontStyle.Regular, GraphicsUnit.Pixel);
+            _fMono = new Font("Consolas", 11f, FontStyle.Regular, GraphicsUnit.Pixel);
+            _fNum = new Font("Consolas", 12.5f, FontStyle.Regular, GraphicsUnit.Pixel);
 
             _noise = MakeNoise();
+            _strata = LoadStrata();
             BuildRoots();
 
             _ctx = new ContextMenuStrip();
@@ -89,11 +104,6 @@ namespace FileArchaeologist
             MouseMove += OnMove;
             MouseDown += OnDown;
             MouseDoubleClick += OnDouble;
-            MouseLeave += delegate
-            {
-                _mx = -1; _my = -1; _hoverLayer = -1;
-                Invalidate();
-            };
             Resize += delegate { LayoutAreas(); Invalidate(); };
             FormClosing += delegate
             {
@@ -122,6 +132,43 @@ namespace FileArchaeologist
                 }
             }
             return bmp;
+        }
+
+        /// 载入编进 exe 的岩石材质，并把不透明度压到 58%：
+        /// 低了看不出石头，高了会盖掉「越往下越深」的渐变。
+        static Bitmap LoadStrata()
+        {
+            try
+            {
+                var asm = System.Reflection.Assembly.GetExecutingAssembly();
+                using (var s = asm.GetManifestResourceStream("FileArchaeologist.strata.jpg"))
+                {
+                    if (s == null) return null;
+                    using (var img = Image.FromStream(s))
+                    {
+                        int w = 512, h = 512;
+                        var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                        using (var g = Graphics.FromImage(bmp))
+                        {
+                            g.Clear(Color.Transparent);
+                            var cm = new System.Drawing.Imaging.ColorMatrix(new float[][]
+                            {
+                                new float[]{1,0,0,0,0},
+                                new float[]{0,1,0,0,0},
+                                new float[]{0,0,1,0,0},
+                                new float[]{0,0,0,0.68f,0},
+                                new float[]{0,0,0,0,1}
+                            });
+                            var ia = new System.Drawing.Imaging.ImageAttributes();
+                            ia.SetColorMatrix(cm);
+                            g.DrawImage(img, new Rectangle(0, 0, w, h), 0, 0, img.Width, img.Height,
+                                        GraphicsUnit.Pixel, ia);
+                        }
+                        return bmp;
+                    }
+                }
+            }
+            catch { return null; }
         }
 
         void BuildRoots()
@@ -181,7 +228,9 @@ namespace FileArchaeologist
             _scrollY = 0;
             _fileScroll = 0;
             _contentH = 0;
-            _hoverLayer = -1;
+            _bands.Clear();
+            _pinActive = false;
+            InvalidateRockBg();
             Invalidate();
         }
 
@@ -286,6 +335,7 @@ namespace FileArchaeologist
                 int y = b.Day / 10000, m = (b.Day / 100) % 100, d = b.Day % 100;
                 DateTime day;
                 try { day = new DateTime(y, m, d); } catch { continue; }
+                if (day > today) day = today;
                 int age = (today - day).Days;
 
                 int gran; DateTime start; long key;
@@ -321,6 +371,7 @@ namespace FileArchaeologist
                 _layers.Add(L);
             }
             RecalcHeights();
+            BuildBands();
         }
 
         string MakeLabel(Layer L)
@@ -355,25 +406,212 @@ namespace FileArchaeologist
             _contentH = y;
         }
 
+        // ── 时间分段：连续岩石块 + 提示线 + 日期钉 ──────
+        void BuildBands()
+        {
+            _bands.Clear();
+            if (_data == null || _data.Days.Count == 0) { _contentH = 0; return; }
+            DateTime now = DateTime.Today;
+            DateTime oldest = now;
+            int minDay = int.MaxValue;
+            foreach (var kv in _data.Days)
+                if (kv.Value.Count > 0 && kv.Key < minDay) minDay = kv.Key;
+            if (minDay != int.MaxValue)
+            {
+                try { oldest = new DateTime(minDay / 10000, (minDay / 100) % 100, minDay % 100); }
+                catch { oldest = now.AddDays(-1); }
+            }
+            if (oldest > now) oldest = now.AddDays(-1);
+            if (oldest < now.AddDays(-11000)) oldest = now.AddDays(-11000);
+
+            var edges = new List<DateTime>();
+            edges.Add(now);
+            var cuts = new List<DateTime>();
+            cuts.Add(now.AddMonths(-1));
+            cuts.Add(now.AddMonths(-3));
+            cuts.Add(now.AddMonths(-6));
+            cuts.Add(now.AddYears(-1));
+            for (int y = 2; y <= 200; y++)
+            {
+                var c = now.AddYears(-y);
+                if (c <= oldest) break;
+                cuts.Add(c);
+            }
+            foreach (var c in cuts)
+                if (c < now && c > oldest) edges.Add(c);
+            if (oldest < edges[edges.Count - 1]) edges.Add(oldest);
+
+            var uniq = new List<DateTime>();
+            foreach (var e in edges)
+                if (uniq.Count == 0 || uniq[uniq.Count - 1] > e) uniq.Add(e);
+            edges = uniq;
+
+            int[] heights = { 120, 90, 90, 110, 120 };
+            for (int i = 0; i < edges.Count - 1; i++)
+            {
+                var b = new Band();
+                b.Newest = edges[i];
+                b.Oldest = edges[i + 1];
+                b.Height = i < heights.Length ? heights[i] : 100;
+                b.Label = BandLabel(i);
+                _bands.Add(b);
+            }
+
+            int acc = 0;
+            foreach (var b in _bands) { b.Top = acc; acc += b.Height; }
+            _contentH = acc;
+
+            foreach (var kv in _data.Days)
+            {
+                var db = kv.Value;
+                if (db.Count == 0) continue;
+                int yy = db.Day / 10000, mm = (db.Day / 100) % 100, dd = db.Day % 100;
+                DateTime day;
+                try { day = new DateTime(yy, mm, dd); } catch { continue; }
+                if (day > now) day = now;
+                foreach (var b in _bands)
+                {
+                    if (day >= b.Oldest && day <= b.Newest)
+                    {
+                        b.Count += db.Count;
+                        for (int k = 0; k < 10; k++) b.Types[k] += db.Types[k];
+                        break;
+                    }
+                }
+            }
+
+            // 裁掉尾部没有任何文件的空段（极端旧日期会造出一堆空年）
+            while (_bands.Count > 1 && _bands[_bands.Count - 1].Count == 0)
+                _bands.RemoveAt(_bands.Count - 1);
+            _bands[_bands.Count - 1].Label = "更早";
+
+            acc = 0;
+            foreach (var b in _bands) { b.Top = acc; acc += b.Height; }
+            _contentH = acc;
+            InvalidateRockBg();
+        }
+
+        /// 数据或分段变了，烘焙好的岩层长图就作废，下次绘制重建
+        void InvalidateRockBg()
+        {
+            if (_rockBg != null) { _rockBg.Dispose(); _rockBg = null; }
+            _rockBgW = -1;
+            _rockBgH = -1;
+        }
+
+        string BandLabel(int i)
+        {
+            switch (i)
+            {
+                case 0: return "近 1 个月";
+                case 1: return "1–3 月";
+                case 2: return "3–6 月";
+                case 3: return "6–12 月";
+            }
+            int a = i - 3;
+            return a + "–" + (a + 1) + " 年";
+        }
+
+        DateTime TimeAt(int screenY)
+        {
+            if (_bands.Count == 0) return DateTime.Today;
+            int contentY = screenY - (_areaTl.Top + 6 - _scrollY);
+            foreach (var b in _bands)
+            {
+                if (contentY >= b.Top && contentY <= b.Top + b.Height)
+                {
+                    double t = (contentY - b.Top) / (double)b.Height;
+                    if (t < 0) t = 0; if (t > 1) t = 1;
+                    long span = b.Newest.Ticks - b.Oldest.Ticks;
+                    return new DateTime(b.Newest.Ticks - (long)(span * t));
+                }
+            }
+            if (contentY < 0) return _bands[0].Newest;
+            return _bands[_bands.Count - 1].Oldest;
+        }
+
+        int ContentYOf(DateTime t)
+        {
+            foreach (var b in _bands)
+            {
+                if (t <= b.Newest && t >= b.Oldest)
+                {
+                    double span = (b.Newest - b.Oldest).TotalDays;
+                    double fromNew = (b.Newest - t).TotalDays;
+                    double frac = span <= 0 ? 0 : fromNew / span;
+                    return b.Top + (int)(b.Height * frac);
+                }
+            }
+            if (_bands.Count == 0) return 0;
+            if (t > _bands[0].Newest) return 0;
+            return _contentH - 1;
+        }
+
+        int FindLayerAt(DateTime t)
+        {
+            for (int i = 0; i < _layers.Count; i++)
+            {
+                var L = _layers[i];
+                if (t >= L.Start && t <= L.End) return i;
+            }
+            return _layers.Count > 0 ? _layers.Count - 1 : -1;
+        }
+
+        Rectangle RockRect()
+        {
+            int bx = _areaTl.Left + LabelW + 4;
+            int bw = _areaTl.Width - LabelW - 4 - 14;
+            return new Rectangle(bx, _areaTl.Top, bw, _areaTl.Height);
+        }
+
+        bool InRock(int mx, int my)
+        {
+            return RockRect().Contains(mx, my);
+        }
+
+        // 落钉：把判定线放到鼠标所在的这一天
+        void SetPin(int my)
+        {
+            if (_bands.Count == 0) return;
+            if (my < _areaTl.Top) my = _areaTl.Top;
+            if (my > _areaTl.Bottom) my = _areaTl.Bottom;
+            DateTime t = TimeAt(my);
+            int layer = FindLayerAt(t);
+            _pinActive = true;
+            _pinTime = t;
+            if (layer != _selLayer)
+            {
+                _selLayer = layer;
+                _fileScroll = 0;
+                _selFile = -1;
+            }
+            Invalidate();
+        }
+
         // ── 交互 ─────────────────────────────────────
         int HitLayer(int mx, int my)
         {
-            if (mx < _areaTl.Left || mx > _areaTl.Right) return -1;
-            if (my < _areaTl.Top || my > _areaTl.Bottom) return -1;
-            int y = _areaTl.Top + 6 - _scrollY;
-            for (int i = 0; i < _layers.Count; i++)
-            {
-                int top = y + _top[i];
-                if (my >= top && my <= top + _hgt[i]) return i;
-            }
-            return -1;
+            if (!InRock(mx, my)) return -1;
+            return FindLayerAt(TimeAt(my));
         }
 
         void OnMove(object sender, MouseEventArgs e)
         {
-            _mx = e.X; _my = e.Y;
-            _hoverLayer = _bigMode ? -1 : HitLayer(e.X, e.Y);
-            Invalidate();
+            if (_drag && e.Button != MouseButtons.Left) _drag = false;
+            if (_drag)
+            {
+                // 按住左键拖动 = 拖动日期判定线；拖到上下边缘时自动滚动
+                if (e.Y < _areaTl.Top + 18) _scrollY = Math.Max(0, _scrollY - 12);
+                else if (e.Y > _areaTl.Bottom - 18)
+                {
+                    int maxS = Math.Max(0, _contentH - (_areaTl.Height - 12));
+                    _scrollY = Math.Min(maxS, _scrollY + 12);
+                }
+                SetPin(e.Y);
+                Cursor = Cursors.SizeNS;
+                return;
+            }
+            Cursor = InRock(e.X, e.Y) ? Cursors.SizeNS : Cursors.Default;
         }
 
         void OnWheel(object sender, MouseEventArgs e)
@@ -469,13 +707,11 @@ namespace FileArchaeologist
                     return;
                 }
 
-                int hit = HitLayer(e.X, e.Y);
-                if (hit >= 0)
+                if (InRock(e.X, e.Y))
                 {
-                    _selLayer = hit;
-                    _fileScroll = 0;
-                    _selFile = -1;
-                    Invalidate();
+                    // 按住就落钉，拖动时判定线跟着鼠标走
+                    _drag = true;
+                    SetPin(e.Y);
                     return;
                 }
                 if (_areaPnl.Contains(e.Location) && _selLayer >= 0)
@@ -494,7 +730,7 @@ namespace FileArchaeologist
         int RowAt(int my)
         {
             if (_selLayer < 0 || _selLayer >= _layers.Count) return -1;
-            int rowH = 26;
+            int rowH = RowH;
             int listTop = _rowYBase;
             if (_rowY.Count == 0) return -1;
             int idx = (my - listTop + _fileScroll) / rowH;
@@ -534,6 +770,13 @@ namespace FileArchaeologist
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
+            if (e.Button == MouseButtons.Left && _drag)
+            {
+                _drag = false;
+                Cursor = InRock(e.X, e.Y) ? Cursors.SizeNS : Cursors.Default;
+                base.OnMouseUp(e);
+                return;
+            }
             if (e.Button == MouseButtons.Right)
             {
                 if (_bigMode)

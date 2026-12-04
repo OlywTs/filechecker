@@ -1,12 +1,17 @@
 # 编译产物
 *.dll
 *.pdb
+*.old.exe
+FA_*.exe
+TestRender*.exe
 
 # 截图 / 临时图片
 *.png
 *.jpg
 *.jpeg
 *.bmp
+# 但编进 exe 的岩石材质必须留着
+!assets/strata.jpg
 
 # IDE
 .vs/

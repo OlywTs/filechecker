@@ -7,10 +7,12 @@
 ## 功能
 
 - **盘符自选**：扫描任意固定盘 / 可移动盘，或用户主目录
-- **岩层时间轴**：近 90 天按「周」、3 年内按「月」、更早按「年」分层堆叠
-- **类型比例条**：每层右侧一条彩色比例条，10 类文件类型各自占多少一目了然
-- **悬停高亮**：鼠标滑过某一层，该层会发亮，并弹出概要（时间段、文件数、体积、主要类型）
-- **摊开清单**：点任意一层，右侧摊开该时间段的文件列表（类型徽章 + 文件名 + 大小 + 多久没动）
+- **连续岩层**：整段时间轴是一整块岩石，颜色自上而下由浅到深；提示线分段（近 1 个月 / 1–3 月 / 3–6 月 / 6–12 月 / 之后按年），段越深越久远
+- **真石头质感**：岩块贴的是真实岩石材质（暖赭石调），叠了沉积层理线、小碎石，还随机嵌着菊石 / 贝壳 / 三叶虫的化石印痕
+- **类型比例条**：每段右侧一条彩色比例条，10 类文件类型各自占多少一目了然
+- **日期钉**：在岩层上点一下，就钉住那一刻的日期（红色提示线 + 日期牌），鼠标移开也不消失，点别处才换
+- **拖动日期线**：左键按住岩层上下拖，判定线跟着鼠标走，日期牌和右侧清单实时更新；拖到上下边缘会自动滚动
+- **摊开清单**：点任意一段，右侧摊开该时间段的文件列表（类型徽章 + 文件名 + 大小 + 多久没动）
 - **打开 / 定位**：双击用默认程序打开文件，右键「在资源管理器中显示」定位到文件
 - **扫描缓存**：扫完结果存本地，下次秒开；工具栏可一键「清除缓存」
 - **可取消**：扫描进行中可随时点「取消扫描」停止
@@ -33,27 +35,32 @@
 **方式二**：命令行手动执行
 
 ```
-C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /codepage:65001 /target:winexe /out:FileArchaeologist.exe /optimize+ /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /recurse:src\*.cs
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /codepage:65001 /target:winexe /out:FileArchaeologist.exe /optimize+ /resource:assets\strata.jpg,FileArchaeologist.strata.jpg /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /recurse:src\*.cs
 ```
+
+> `/resource:assets\strata.jpg` 这一步不能省——岩石材质是**嵌进 exe** 的，少了它程序照样能跑，但岩层会退回纯色渐变。
 
 ## 技术栈
 
 - C# / WinForms（.NET Framework 4.x，C# 5 语法）
 - 命令行 `csc` 编译，单 exe，零依赖
+- 岩石材质来自 [ambientCG](https://ambientcg.com/)（CC0），编译期嵌入，详见 [assets/README.md](assets/README.md)
 
 ## 目录结构
 
 ```
 src/
   Program.cs         入口（含 DPI-aware 声明，高 DPI 下文字不发糊）
-  MainForm.cs        生命周期、布局、扫描控制、图层构建、交互
-  MainForm.Paint.cs  全部绘制（岩层图、时间轴、面板、悬停框）
+  MainForm.cs        生命周期、布局、扫描控制、图层构建、交互、材质加载
+  MainForm.Paint.cs  全部绘制（岩层材质、层理化石、日期钉、面板）
   MainForm.Open.cs   打开文件 / 资源管理器定位
   Scanner.cs         多线程磁盘扫描
   Cache.cs           缓存读写（存 %LOCALAPPDATA%\FileArchaeologist\cache.dat）
   Models.cs          数据模型
   Types.cs           文件类型 10 大类
   Palette.cs         配色
+assets/
+  strata.jpg         岩石材质（编译时用 /resource 嵌进 exe）
 ```
 
 ## 许可

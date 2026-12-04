@@ -49,6 +49,18 @@ namespace FileArchaeologist
         public List<FileItem> Items = new List<FileItem>();
     }
 
+    // ── 时间分段（提示线分层用）──
+    class Band
+    {
+        public string Label = "";
+        public DateTime Newest;      // 段的新端（上）
+        public DateTime Oldest;      // 段的旧端（下）
+        public int Height;           // 像素高度
+        public int Top;              // 内容内偏移
+        public int Count;
+        public int[] Types = new int[10];
+    }
+
     class WorkerState
     {
         public Dictionary<int, DayBucket> Days = new Dictionary<int, DayBucket>();

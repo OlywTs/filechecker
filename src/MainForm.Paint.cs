@@ -20,10 +20,15 @@ namespace FileArchaeologist
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
             var rc = new Rectangle(0, 0, ClientSize.Width, ClientSize.Height);
-            using (var bg = new LinearGradientBrush(rc, P.Paper1, P.Paper2, 90f))
-                g.FillRectangle(bg, rc);
-            using (var tb = new TextureBrush(_noise))
-                g.FillRectangle(tb, rc);
+            EnsurePaper(rc.Width, rc.Height);
+            if (_paperBg != null) g.DrawImageUnscaled(_paperBg, 0, 0);
+            else
+            {
+                using (var bg = new LinearGradientBrush(rc, P.Paper1, P.Paper2, 90f))
+                    g.FillRectangle(bg, rc);
+                using (var tb = new TextureBrush(_noise))
+                    g.FillRectangle(tb, rc);
+            }
 
             DrawToolbar(g);
             if (_bigMode)
@@ -36,8 +41,64 @@ namespace FileArchaeologist
                 DrawPanel(g);
             }
             DrawStatus(g);
-            if (!_bigMode) DrawHover(g);
             if (_bigDialog) DrawBigDialog(g);
+        }
+
+        // ── 文字：GDI+ DrawString 版（TextRenderer 每调用一次约 0.45ms，一屏 60 次就 27ms，
+        //    同样的排版用 DrawString 只要 1.6ms，肉眼观感基本一致）
+        static readonly StringFormat _sfL = new StringFormat();
+        static readonly StringFormat _sfC = new StringFormat();
+        static readonly StringFormat _sfR = new StringFormat();
+        static readonly SolidBrush _brText = new SolidBrush(Color.Black);
+
+        static StringFormat SF(TextFormatFlags fl)
+        {
+            bool center = (fl & TextFormatFlags.HorizontalCenter) != 0;
+            bool right = (fl & TextFormatFlags.Right) != 0;
+            var sf = center ? _sfC : (right ? _sfR : _sfL);
+            sf.Alignment = center ? StringAlignment.Center : (right ? StringAlignment.Far : StringAlignment.Near);
+            sf.LineAlignment = (fl & TextFormatFlags.VerticalCenter) != 0 ? StringAlignment.Center : StringAlignment.Near;
+            sf.Trimming = (fl & TextFormatFlags.EndEllipsis) != 0 ? StringTrimming.EllipsisCharacter : StringTrimming.None;
+            sf.FormatFlags = StringFormatFlags.NoWrap;
+            sf.HotkeyPrefix = System.Drawing.Text.HotkeyPrefix.None;
+            return sf;
+        }
+
+        static void Txt(Graphics g, string s, Font f, Rectangle r, Color c, TextFormatFlags fl)
+        {
+            _brText.Color = c;
+            g.DrawString(s, f, _brText, r, SF(fl));
+        }
+
+        static void Txt(Graphics g, string s, Font f, Point pt, Color c, TextFormatFlags fl)
+        {
+            _brText.Color = c;
+            g.DrawString(s, f, _brText, pt, SF(fl));
+        }
+
+        static Size MeasureTxt(Graphics g, string s, Font f)
+        {
+            var sz = g.MeasureString(s, f, 4000, StringFormat.GenericTypographic);
+            return new Size((int)Math.Ceiling(sz.Width) + 4, (int)Math.Ceiling(sz.Height));
+        }
+
+        /// 纸面底图（渐变+噪点）只烘焙一次，之后每帧一次整图贴，省掉 40ms 级的矢量填充
+        void EnsurePaper(int w, int h)
+        {
+            if (_paperBg != null && _paperW == w && _paperH == h) return;
+            if (_paperBg != null) { _paperBg.Dispose(); _paperBg = null; }
+            _paperW = w; _paperH = h;
+            if (w <= 0 || h <= 0) return;
+            var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                var rc = new Rectangle(0, 0, w, h);
+                using (var bg = new LinearGradientBrush(rc, P.Paper1, P.Paper2, 90f))
+                    g.FillRectangle(bg, rc);
+                using (var tb = new TextureBrush(_noise))
+                    g.FillRectangle(tb, rc);
+            }
+            _paperBg = bmp;
         }
 
         void DrawToolbar(Graphics g)
@@ -53,7 +114,7 @@ namespace FileArchaeologist
             foreach (var r in _roots)
             {
                 string t = r;
-                Size sz = TextRenderer.MeasureText(t, _fBody);
+                Size sz = MeasureTxt(g, t, _fBody);
                 int w = sz.Width + 28;
                 if (x + w > limit) break;
                 var rect = new Rectangle(x, y, w, 30);
@@ -64,14 +125,14 @@ namespace FileArchaeologist
                     if (sel)
                     {
                         using (var br = new SolidBrush(P.Accent)) g.FillPath(br, path);
-                        TextRenderer.DrawText(g, t, _fBody, rect, Color.White,
+                        Txt(g, t, _fBody, rect, Color.White,
                             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                     }
                     else
                     {
                         using (var br = new SolidBrush(P.Panel)) g.FillPath(br, path);
                         using (var pn = new Pen(P.Line)) g.DrawPath(pn, path);
-                        TextRenderer.DrawText(g, t, _fBody, rect, P.InkSoft,
+                        Txt(g, t, _fBody, rect, P.InkSoft,
                             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                     }
                 }
@@ -86,7 +147,7 @@ namespace FileArchaeologist
                 {
                     using (var br = new SolidBrush(P.Panel)) g.FillPath(br, path);
                     using (var pn = new Pen(P.Line)) g.DrawPath(pn, path);
-                    TextRenderer.DrawText(g, "找大文件", _fBody, _btnBig, P.InkSoft,
+                    Txt(g, "找大文件", _fBody, _btnBig, P.InkSoft,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                 }
 
@@ -98,7 +159,7 @@ namespace FileArchaeologist
                     {
                         using (var br = new SolidBrush(P.Panel)) g.FillPath(br, path);
                         using (var pn = new Pen(P.Line)) g.DrawPath(pn, path);
-                        TextRenderer.DrawText(g, "清除缓存", _fBody, _btnClear, P.InkSoft,
+                        Txt(g, "清除缓存", _fBody, _btnClear, P.InkSoft,
                             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                     }
                 }
@@ -119,7 +180,7 @@ namespace FileArchaeologist
                 using (var br = new SolidBrush(_scanning || _bigScanning ? Color.FromArgb(120, 110, 92) : P.Accent))
                     g.FillPath(br, path);
                 string txt = (_scanning || _bigScanning) ? "取消扫描" : (_bigMode ? "返回考古" : (_data == null ? "开始挖掘" : "重新扫描"));
-                TextRenderer.DrawText(g, txt, _fBody, _btn, Color.White,
+                Txt(g, txt, _fBody, _btn, Color.White,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             }
 
@@ -133,110 +194,110 @@ namespace FileArchaeologist
             int scroll = _scrollY;
             int maxScroll = Math.Max(0, _contentH - (area.Height - 12));
             if (scroll > maxScroll) scroll = maxScroll;
+            if (scroll < 0) scroll = 0;
             _scrollY = scroll;
 
-            int bandX = area.Left + 76;
-            int bandW = area.Width - 76 - 14;
+            int bandX = area.Left + LabelW + 4;
+            int bandW = area.Width - LabelW - 4 - 14;
             int bandRight = bandX + bandW;
             int typeW = 16;
+            int rockW = bandW - typeW - 4;
 
             if (_scanning && _data == null)
             {
-                TextRenderer.DrawText(g, "正在往下挖……", _fHead,
+                Txt(g, "正在往下挖……", _fHead,
                     new Rectangle(area.Left, area.Top + 120, area.Width, 30), P.InkFaint,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
                 return;
             }
-            if (_layers.Count == 0)
+            if (_layers.Count == 0 || _bands.Count == 0)
             {
-                TextRenderer.DrawText(g, "选一个盘，按下「开始挖掘」。", _fHead,
+                Txt(g, "选一个盘，按下「开始挖掘」。", _fHead,
                     new Rectangle(area.Left, area.Top + 100, area.Width, 30), P.InkSoft,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
-                TextRenderer.DrawText(g, "第一次要扫几分钟，之后会缓存。", _fBody,
+                Txt(g, "第一次要扫几分钟，之后会缓存。", _fBody,
                     new Rectangle(area.Left, area.Top + 132, area.Width, 26), P.InkFaint,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
                 return;
             }
 
             int y = area.Top + 6 - scroll;
-            int lastLabelY = -999;
-            int n = _layers.Count;
 
-            for (int i = 0; i < n; i++)
+            // 1. 整块岩石：渐变+材质+层理+化石全部预烘焙成一张长图，滚动时只做一次贴图
+            var oldClip = g.Clip;
+            g.SetClip(area);
+            BuildRockBg(rockW, _contentH);
+            if (_rockBg != null && _contentH > 0)
+                g.DrawImage(_rockBg, new Rectangle(bandX, y, rockW, _rockBg.Height));
+
+            // 2. 类型比例条（每帧只画右边缘这一条，很轻）
+            int acc = 0;
+            for (int di = 0; di < _bands.Count; di++)
             {
-                int hh = _hgt[i];
-                int top = y + _top[i];
-                if (top + hh < area.Top) { continue; }
+                var b = _bands[di];
+                int top = y + acc;
+                int hh = b.Height;
+                acc += hh;
+                if (top + hh < area.Top) continue;
                 if (top > area.Bottom) break;
+                if (b.Count <= 0) continue;
 
-                Layer L = _layers[i];
-                double t = n <= 1 ? 0 : (double)i / (n - 1);
-                Color baseCol = P.Mix(P.LayerNew, P.LayerOld, t);
-                if (i == _hoverLayer) baseCol = P.Mix(baseCol, Color.White, 0.18);
-
-                var band = new Rectangle(bandX, top, bandW - typeW - 4, hh);
-                using (var br = new SolidBrush(baseCol)) g.FillRectangle(br, band);
-
-                // 类型比例条
-                int tbx = band.Right + 4;
-                if (L.Count > 0)
+                int tbx = bandRight - typeW;
+                double acc2 = 0;
+                for (int k = 0; k < 10; k++)
                 {
-                    double acc = 0;
-                    for (int k = 0; k < 10; k++)
-                    {
-                        if (L.Types[k] == 0) continue;
-                        int sh = (int)Math.Round(hh * (L.Types[k] / (double)L.Count));
-                        if (sh < 1) sh = 1;
-                        int yy = top + (int)Math.Round(acc);
-                        int hh2 = Math.Min(sh, top + hh - yy);
-                        if (hh2 > 0)
-                            using (var br = new SolidBrush(Types.Colors[k]))
-                                g.FillRectangle(br, new Rectangle(tbx, yy, typeW, hh2));
-                        acc += L.Types[k] / (double)L.Count;
-                    }
+                    if (b.Types[k] == 0) continue;
+                    int sh = (int)Math.Round(hh * (b.Types[k] / (double)b.Count));
+                    if (sh < 1) sh = 1;
+                    int yy = top + (int)Math.Round(acc2);
+                    int hh2 = Math.Min(sh, top + hh - yy);
+                    if (hh2 > 0)
+                        using (var br = new SolidBrush(Types.Colors[k]))
+                            g.FillRectangle(br, new Rectangle(tbx, yy, typeW, hh2));
+                    acc2 += b.Types[k] / (double)b.Count;
                 }
+            }
+            g.Clip = oldClip;
 
-                // 层内文件点
-                if (hh >= 12 && band.Width > 100)
-                {
-                    int dots = Math.Min(34, Math.Max(3, L.Count / 3));
-                    double frac = L.Count / (double)Math.Max(1, MaxCount());
-                    for (int k = 0; k < dots; k++)
-                    {
-                        uint hv = (uint)(i * 2654435761u + k * 40503u + 17);
-                        int px = band.Left + 8 + (int)(hv % (uint)Math.Max(1, band.Width - 20));
-                        uint hv2 = hv * 1103515245u + 12345u;
-                        int py = band.Top + 3 + (int)(hv2 % (uint)Math.Max(1, hh - 6));
-                        int a = (int)(40 + 55 * frac);
-                        using (var br = new SolidBrush(Color.FromArgb(Math.Min(150, a), 60, 44, 24)))
-                            g.FillRectangle(br, px, py, 3, 3);
-                    }
-                }
+            // 3. 左侧时间标签（手工过滤，避免溢出到工具栏/状态栏）
+            acc = 0;
+            foreach (var b in _bands)
+            {
+                int top = y + acc;
+                acc += b.Height;
+                if (top + b.Height < area.Top - 12) continue;
+                if (top > area.Bottom) break;
+                Txt(g, b.Label, _fSmall,
+                    new Rectangle(area.Left, top + 4, LabelW, 18), P.InkSoft,
+                    TextFormatFlags.Right | TextFormatFlags.NoPrefix);
+            }
 
-                if (i == _selLayer)
+            // 4. 点击钉：点的位置对应日期，移开不消失
+            if (_pinActive)
+            {
+                int py = y + ContentYOf(_pinTime);
+                if (py >= area.Top - 4 && py <= area.Bottom + 4)
                 {
-                    using (var pn = new Pen(P.Accent, 2f)) g.DrawRectangle(pn, band);
-                    using (var br = new SolidBrush(P.Accent))
-                        g.FillPolygon(br, new Point[] {
-                            new Point(bandX - 7, top + hh/2 - 4),
-                            new Point(bandX - 7, top + hh/2 + 4),
-                            new Point(bandX - 1, top + hh/2)
-                        });
-                }
-
-                int cy = top + hh / 2;
-                if (cy - lastLabelY >= 13)
-                {
-                    lastLabelY = cy;
-                    var lr = new Rectangle(area.Left, cy - 8, 68, 16);
-                    TextRenderer.DrawText(g, L.Label, _fSmall, lr, i == _selLayer ? P.Accent : P.InkFaint,
-                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                    using (var pn = new Pen(P.Accent, 1.5f))
+                        g.DrawLine(pn, bandX - 8, py, bandRight + 2, py);
+                    string ds = _pinTime.ToString("yyyy.MM.dd");
+                    var sz = MeasureTxt(g, ds, _fSmall);
+                    int lx = bandX + 8;
+                    int ly = py - 22;
+                    if (ly < area.Top + 2) ly = py + 6;
+                    var lr = new Rectangle(lx, ly, sz.Width + 14, 18);
+                    using (var br = new SolidBrush(P.Panel))
+                        g.FillRectangle(br, lr);
+                    using (var pn = new Pen(P.Accent, 1f))
+                        g.DrawRectangle(pn, lr);
+                    Txt(g, ds, _fSmall, lr, P.Accent,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
                 }
             }
 
-            // 时间轴竖线
+            // 5. 时间轴竖线
             using (var pn = new Pen(Color.FromArgb(70, 160, 140, 100)))
-                g.DrawLine(pn, area.Left + 72, area.Top + 6, area.Left + 72, Math.Min(area.Bottom, y + _top[n - 1] + _hgt[n - 1]));
+                g.DrawLine(pn, area.Left + LabelW - 4, area.Top + 6, area.Left + LabelW - 4, Math.Min(area.Bottom, y + _contentH));
         }
 
         int MaxCount()
@@ -244,6 +305,197 @@ namespace FileArchaeologist
             int m = 1;
             foreach (var L in _layers) if (L.Count > m) m = L.Count;
             return m;
+        }
+
+        // ── 岩石背景烘焙 ───────────────────────────────────────────────
+        /// 渐变 + 岩石材质 + 层理 + 化石 + 段界线，一次性画进一张长图。
+        /// 之后每帧只是 DrawImage 一次，拖动日期线时才不会卡。
+        void BuildRockBg(int w, int h)
+        {
+            if (_rockBg != null && _rockBgW == w && _rockBgH == h) return;
+            if (_rockBg != null) { _rockBg.Dispose(); _rockBg = null; }
+            _rockBgW = w; _rockBgH = h;
+            if (w <= 8 || h <= 0) return;
+
+            var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                // 竖直渐变：越往下越深
+                int rampH = Math.Min(h, Math.Max(1200, _areaTl.Height * 2));
+                using (var brush = new LinearGradientBrush(new Rectangle(0, 0, w, rampH),
+                           P.LayerNew, P.LayerOld, LinearGradientMode.Vertical))
+                    g.FillRectangle(brush, new Rectangle(0, 0, w, rampH));
+                if (h > rampH)
+                    using (var br = new SolidBrush(P.LayerOld))
+                        g.FillRectangle(br, new Rectangle(0, rampH, w, h - rampH));
+
+                // 岩石材质（镜像平铺，接缝自动吻合）
+                if (_strata != null)
+                    using (var tb = new TextureBrush(_strata, WrapMode.TileFlipXY))
+                        g.FillRectangle(tb, new Rectangle(0, 0, w, h));
+
+                // 纹理把明暗压平了，补一层竖向阴影找回「深处更暗」
+                using (var lgb = new LinearGradientBrush(new Rectangle(0, 0, w, rampH),
+                           Color.FromArgb(0, 40, 26, 16), Color.FromArgb(96, 34, 20, 12),
+                           LinearGradientMode.Vertical))
+                    g.FillRectangle(lgb, new Rectangle(0, 0, w, rampH));
+
+                // 每段的层理、化石、碎石，以及段与段之间的界线
+                int acc = 0;
+                for (int i = 0; i < _bands.Count && acc < h; i++)
+                {
+                    var b = _bands[i];
+                    int hh = Math.Min(b.Height, h - acc);
+                    if (hh <= 0) break;
+                    DrawStrataDetails(g, i, acc, hh, 0, w - 4);
+                    if (acc > 0)
+                        using (var pn = new Pen(Color.FromArgb(110, 92, 66, 40), 1f))
+                            g.DrawLine(pn, 0, acc, w, acc);
+                    acc += b.Height;
+                }
+            }
+            _rockBg = bmp;
+        }
+
+        // ── 岩石感：沉积层理 + 化石印痕 ────────────────────────────────
+        /// 每条时段岩层里画几道起伏的沉积线，再随机塞 0~2 枚化石。
+        /// 随机数由层序号决定，所以滚动时图案稳定、不会闪。
+        void DrawStrataDetails(Graphics g, int idx, int top, int hh, int left, int right)
+        {
+            if (right - left < 80 || hh < 26) return;
+            uint hv = (uint)(idx * 2654435761u) + 0x9E3779B9u;
+            int x0 = left + 6;
+            int x1 = right - 6;
+            int step = 11 + (int)((hv >> 20) % 6);
+
+            // 先铺几道宽窄不一的深/浅沉积带，岩石的「层」感主要来自这个
+            int bandY = top + 4;
+            while (bandY < top + hh - 6)
+            {
+                hv = hv * 1103515245u + 12345u;
+                int bh = 14 + (int)((hv >> 18) % 26);
+                bool light = ((hv >> 26) & 1) == 0;
+                int ba = 8 + (int)((hv >> 22) % 10);
+                var rc2 = new Rectangle(x0, bandY, x1 - x0, Math.Min(bh, top + hh - 4 - bandY));
+                if (rc2.Height > 0)
+                    using (var br = new SolidBrush(light ? Color.FromArgb(ba, 255, 242, 208)
+                                                         : Color.FromArgb(ba, 58, 38, 24)))
+                        g.FillRectangle(br, rc2);
+                bandY += bh + 3;
+            }
+
+            for (int yy = top + 8; yy < top + hh - 4; yy += step)
+            {
+                hv = hv * 1664525u + 1013904223u;
+                bool dark = ((hv >> 15) & 1) == 0;
+                int a = 12 + (int)((hv >> 24) % 14);
+                int skew = (int)((hv >> 8) % 3) - 1;
+                using (var p = new Pen(dark ? Color.FromArgb(a, 58, 38, 24) : Color.FromArgb(a, 255, 248, 224), 1f))
+                    g.DrawLine(p, x0, yy, x1, yy + skew);
+                // 硬层：偶尔一道更实的暗线
+                if (((hv >> 27) & 7) == 0)
+                    using (var p = new Pen(Color.FromArgb(30, 48, 32, 20), 2f))
+                        g.DrawLine(p, x0, yy + 2, x1, yy + 2);
+            }
+
+            int nf = (int)((hv >> 11) % 3);
+            for (int k = 0; k < nf; k++)
+            {
+                hv = hv * 22695477u + 1u;
+                int span = Math.Max(30, x1 - x0 - 60);
+                int fx = x0 + 26 + (int)((hv >> 7) % (uint)span);
+                int fy = top + 14 + (int)((hv >> 17) % (uint)Math.Max(8, hh - 28));
+                int r = 8 + (int)((hv >> 23) % 10);
+                bool darkFossil = ((hv >> 10) & 1) == 0;
+                var c = darkFossil
+                    ? Color.FromArgb(52 + (int)((hv >> 9) % 22), 46, 30, 18)
+                    : Color.FromArgb(56 + (int)((hv >> 9) % 28), 255, 252, 238);
+                switch ((int)((hv >> 5) % 3))
+                {
+                    case 0: DrawAmmonite(g, fx, fy, r, c); break;
+                    case 1: DrawShell(g, fx, fy, r, (hv % 314) * 0.01f, c); break;
+                    default: DrawTrilobite(g, fx, fy, r, c); break;
+                }
+            }
+
+            // 小碎石：几粒深浅不一的小石子
+            int pebbles = 2 + (int)((hv >> 13) % 4);
+            for (int k = 0; k < pebbles; k++)
+            {
+                hv = hv * 1103515245u + 12345u;
+                int px = x0 + 8 + (int)((hv >> 6) % (uint)Math.Max(20, x1 - x0 - 16));
+                int py = top + 6 + (int)((hv >> 14) % (uint)Math.Max(10, hh - 12));
+                int pw = 3 + (int)((hv >> 20) % 5);
+                int ph = 2 + (int)((hv >> 24) % 3);
+                using (var br = new SolidBrush(Color.FromArgb(34, 66, 46, 30)))
+                    g.FillEllipse(br, px, py, pw, ph);
+                using (var br = new SolidBrush(Color.FromArgb(40, 255, 240, 210)))
+                    g.FillEllipse(br, px, py - 1, pw - 1, 1);
+            }
+        }
+
+        /// 菊石：对数螺旋 + 隔膜纹
+        static void DrawAmmonite(Graphics g, float cx, float cy, float r, Color c)
+        {
+            var pts = new PointF[72];
+            int n = 0;
+            for (float th = 0; th < 4.3f * (float)Math.PI && n < pts.Length; th += 0.2f)
+            {
+                float rr = r * (float)Math.Exp(-0.17f * th);
+                pts[n++] = new PointF(cx + rr * (float)Math.Cos(th), cy + rr * (float)Math.Sin(th));
+            }
+            if (n < 4) return;
+            var arr = new PointF[n];
+            Array.Copy(pts, arr, n);
+            using (var p = new Pen(c, 1.1f))
+            {
+                g.DrawLines(p, arr);
+                for (int i = 4; i < n - 2; i += 5)
+                {
+                    float th = i * 0.2f;
+                    float rr1 = r * (float)Math.Exp(-0.17f * th);
+                    float rr2 = rr1 * 1.3f;
+                    g.DrawLine(p,
+                        cx + rr1 * (float)Math.Cos(th), cy + rr1 * (float)Math.Sin(th),
+                        cx + rr2 * (float)Math.Cos(th), cy + rr2 * (float)Math.Sin(th));
+                }
+            }
+        }
+
+        /// 双壳类：放射肋 + 外缘
+        static void DrawShell(Graphics g, float cx, float cy, float r, float rot, Color c)
+        {
+            int n = 9;
+            var tips = new PointF[n + 1];
+            for (int i = 0; i <= n; i++)
+            {
+                double a = rot + Math.PI * (0.12 + 0.76 * i / (double)n);
+                tips[i] = new PointF(cx + r * (float)Math.Cos(a), cy + r * 0.72f * (float)Math.Sin(a));
+            }
+            using (var p = new Pen(c, 1.1f))
+            {
+                for (int i = 0; i <= n; i++) g.DrawLine(p, cx, cy, tips[i].X, tips[i].Y);
+                g.DrawLines(p, tips);
+            }
+        }
+
+        /// 三叶虫：外框 + 中轴 + 体节
+        static void DrawTrilobite(Graphics g, float cx, float cy, float r, Color c)
+        {
+            float w = r * 0.62f, h = r * 1.1f;
+            using (var p = new Pen(c, 1f))
+            {
+                g.DrawEllipse(p, cx - w, cy - h, w * 2, h * 2);
+                g.DrawLine(p, cx, cy - h + 1, cx, cy + h - 1);
+                for (int i = 1; i <= 5; i++)
+                {
+                    float yy = cy - h + h * 2f * i / 6f;
+                    float k = (yy - cy) / h;
+                    float half = w * (float)Math.Sqrt(Math.Max(0.05, 1 - k * k)) * 0.94f;
+                    g.DrawLine(p, cx - half, yy, cx + half, yy);
+                }
+                g.DrawArc(p, cx - w * 0.92f, cy - h, w * 1.84f, h * 0.95f, 25, 130);
+            }
         }
 
         void DrawPanel(Graphics g)
@@ -279,14 +531,14 @@ namespace FileArchaeologist
             int w = ClientSize.Width - 48;
             int top = 74;
 
-            TextRenderer.DrawText(g, "大文件", _fHead, new Point(x, top), P.Ink, TextFormatFlags.NoPrefix);
+            Txt(g, "大文件", _fHead, new Point(x, top), P.Ink, TextFormatFlags.NoPrefix);
             string sub = "≥ " + _bigThresh + " MB · " + _bigRoot;
-            TextRenderer.DrawText(g, sub, _fSmall, new Point(x + 96, top + 3), P.InkFaint, TextFormatFlags.NoPrefix);
+            Txt(g, sub, _fSmall, new Point(x + 96, top + 3), P.InkFaint, TextFormatFlags.NoPrefix);
 
             if (!_bigScanning && _bigFiles.Count > 0)
             {
                 string cnt = _bigFiles.Count.ToString("N0") + " 个 · 共 " + FmtSize(_bigTotalBytes);
-                TextRenderer.DrawText(g, cnt, _fSmall, new Rectangle(x + 96 + 210, top, w - 96 - 210, 20), P.Accent,
+                Txt(g, cnt, _fSmall, new Rectangle(x + 96 + 210, top, w - 96 - 210, 20), P.Accent,
                     TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
             }
 
@@ -299,14 +551,14 @@ namespace FileArchaeologist
             {
                 string dots = new string('.', _dots);
                 string sc = _bigScanner != null ? _bigScanner.Scanned.ToString("N0") : "0";
-                TextRenderer.DrawText(g, "正在扫描大文件" + dots + " · 已扫 " + sc + " 个文件",
+                Txt(g, "正在扫描大文件" + dots + " · 已扫 " + sc + " 个文件",
                     _fBody, new Rectangle(x, listTop + 40, w, 26), P.InkSoft,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
                 return;
             }
             if (_bigFiles.Count == 0)
             {
-                TextRenderer.DrawText(g, "没有找到 ≥ " + _bigThresh + " MB 的文件。",
+                Txt(g, "没有找到 ≥ " + _bigThresh + " MB 的文件。",
                     _fBody, new Rectangle(x, listTop + 40, w, 26), P.InkFaint,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
                 return;
@@ -345,7 +597,7 @@ namespace FileArchaeologist
                         using (var pn = new Pen(Color.FromArgb(120, Types.Colors[it.Type].R, Types.Colors[it.Type].G, Types.Colors[it.Type].B)))
                             g.DrawPath(pn, path);
                     }
-                    TextRenderer.DrawText(g, Types.Names[it.Type], _fSmall,
+                    Txt(g, Types.Names[it.Type], _fSmall,
                         new Rectangle(brc.X, brc.Y, brc.Width, brc.Height), Types.Colors[it.Type],
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                 }
@@ -353,21 +605,21 @@ namespace FileArchaeologist
                 // 第一行：文件名 + 大小
                 var nr = Rectangle.Intersect(new Rectangle(x + 64, ry + 3, w - 64 - 180, 20), vis);
                 if (!nr.IsEmpty)
-                    TextRenderer.DrawText(g, it.Name, _fBody, nr, P.Ink,
+                    Txt(g, it.Name, _fBody, nr, P.Ink,
                         TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
                 var sr = Rectangle.Intersect(new Rectangle(x + w - 176, ry + 3, 160, 20), vis);
                 if (!sr.IsEmpty)
-                    TextRenderer.DrawText(g, FmtSize(it.Size), _fNum, sr, P.Accent,
+                    Txt(g, FmtSize(it.Size), _fNum, sr, P.Accent,
                         TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
                 // 第二行：路径 + 日期
                 var pr = Rectangle.Intersect(new Rectangle(x + 64, ry + 22, w - 64 - 92, 16), vis);
                 if (!pr.IsEmpty)
-                    TextRenderer.DrawText(g, it.Path, _fSmall, pr, P.InkFaint,
+                    Txt(g, it.Path, _fSmall, pr, P.InkFaint,
                         TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
                 var dr = Rectangle.Intersect(new Rectangle(x + w - 88, ry + 22, 76, 16), vis);
                 if (!dr.IsEmpty)
-                    TextRenderer.DrawText(g, it.MTime.ToString("yyyy-MM-dd"), _fSmall, dr, P.InkFaint,
+                    Txt(g, it.MTime.ToString("yyyy-MM-dd"), _fSmall, dr, P.InkFaint,
                         TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             }
 
@@ -396,8 +648,8 @@ namespace FileArchaeologist
                 using (var pn = new Pen(P.Line)) g.DrawPath(pn, path);
             }
 
-            TextRenderer.DrawText(g, "查找大文件", _fHead, new Point(dx + 30, dy + 26), P.Ink, TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(g, "找出大于多少 MB 的文件？", _fSmall, new Point(dx + 30, dy + 60), P.InkFaint, TextFormatFlags.NoPrefix);
+            Txt(g, "查找大文件", _fHead, new Point(dx + 30, dy + 26), P.Ink, TextFormatFlags.NoPrefix);
+            Txt(g, "找出大于多少 MB 的文件？", _fSmall, new Point(dx + 30, dy + 60), P.InkFaint, TextFormatFlags.NoPrefix);
 
             _dlgInput = new Rectangle(dx + 30, dy + 96, 160, 36);
             using (var path = RoundRect(_dlgInput, 6))
@@ -406,9 +658,9 @@ namespace FileArchaeologist
                 using (var pn = new Pen(P.Accent)) g.DrawPath(pn, path);
             }
             var numR = new Rectangle(_dlgInput.X + 10, _dlgInput.Y, _dlgInput.Width - 16, 36);
-            TextRenderer.DrawText(g, _bigThresh, _fNum, numR, P.Ink,
+            Txt(g, _bigThresh, _fNum, numR, P.Ink,
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(g, "MB", _fBody, new Rectangle(dx + 198, dy + 96, 44, 36), P.InkSoft,
+            Txt(g, "MB", _fBody, new Rectangle(dx + 198, dy + 96, 44, 36), P.InkSoft,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             if (_dots % 2 == 0)
             {
@@ -421,7 +673,7 @@ namespace FileArchaeologist
             {
                 using (var br = new SolidBrush(P.Accent)) g.FillPath(br, path);
             }
-            TextRenderer.DrawText(g, "确定", _fBody, _dlgOk, Color.White,
+            Txt(g, "确定", _fBody, _dlgOk, Color.White,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
             _dlgCancel = new Rectangle(dx + 152, dy + 158, 110, 38);
@@ -430,22 +682,22 @@ namespace FileArchaeologist
                 using (var br = new SolidBrush(P.Panel)) g.FillPath(br, path);
                 using (var pn = new Pen(P.Line)) g.DrawPath(pn, path);
             }
-            TextRenderer.DrawText(g, "取消", _fBody, _dlgCancel, P.InkSoft,
+            Txt(g, "取消", _fBody, _dlgCancel, P.InkSoft,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
 
         void DrawReport(Graphics g, int x, int y, int w)
         {
-            TextRenderer.DrawText(g, "考古报告", _fHead, new Point(x, y), P.Ink, TextFormatFlags.NoPrefix);
+            Txt(g, "考古报告", _fHead, new Point(x, y), P.Ink, TextFormatFlags.NoPrefix);
             y += 30;
             using (var pn = new Pen(Color.FromArgb(226, 214, 188))) g.DrawLine(pn, x, y, x + w, y);
             y += 14;
 
             if (_data == null || _data.TotalFiles == 0)
             {
-                TextRenderer.DrawText(g, "还没有挖过。", _fBody, new Point(x, y), P.InkFaint, TextFormatFlags.NoPrefix);
+                Txt(g, "还没有挖过。", _fBody, new Point(x, y), P.InkFaint, TextFormatFlags.NoPrefix);
                 y += 24;
-                TextRenderer.DrawText(g, "选一个盘，点「开始挖掘」。", _fBody, new Point(x, y), P.InkFaint, TextFormatFlags.NoPrefix);
+                Txt(g, "选一个盘，点「开始挖掘」。", _fBody, new Point(x, y), P.InkFaint, TextFormatFlags.NoPrefix);
                 return;
             }
 
@@ -458,50 +710,50 @@ namespace FileArchaeologist
             y = Block(g, x, y, w, "体积最大", biggest);
             if (burst != null)
             {
-                TextRenderer.DrawText(g, "单日爆发", _fSmall, new Point(x, y), P.InkFaint, TextFormatFlags.NoPrefix);
+                Txt(g, "单日爆发", _fSmall, new Point(x, y), P.InkFaint, TextFormatFlags.NoPrefix);
                 y += 19;
-                TextRenderer.DrawText(g, burst.Sub, _fBody, new Point(x, y), P.Ink, TextFormatFlags.NoPrefix);
+                Txt(g, burst.Sub, _fBody, new Point(x, y), P.Ink, TextFormatFlags.NoPrefix);
                 y += 19;
-                TextRenderer.DrawText(g, burst.Count.ToString("N0") + " 个文件", _fSmall, new Point(x, y), P.Accent, TextFormatFlags.NoPrefix);
+                Txt(g, burst.Count.ToString("N0") + " 个文件", _fSmall, new Point(x, y), P.Accent, TextFormatFlags.NoPrefix);
                 y += 30;
             }
 
             y += 6;
             using (var pn = new Pen(Color.FromArgb(230, 220, 198))) g.DrawLine(pn, x, y, x + w, y);
             y += 12;
-            TextRenderer.DrawText(g, "总计", _fSmall, new Point(x, y), P.InkFaint, TextFormatFlags.NoPrefix);
+            Txt(g, "总计", _fSmall, new Point(x, y), P.InkFaint, TextFormatFlags.NoPrefix);
             y += 18;
-            TextRenderer.DrawText(g, _data.TotalFiles.ToString("N0") + " 个文件 · " + FmtSize(_data.TotalBytes),
+            Txt(g, _data.TotalFiles.ToString("N0") + " 个文件 · " + FmtSize(_data.TotalBytes),
                 _fBody, new Point(x, y), P.InkSoft, TextFormatFlags.NoPrefix);
             y += 22;
-            TextRenderer.DrawText(g, _data.Root, _fMono, new Point(x, y), P.InkFaint, TextFormatFlags.NoPrefix);
+            Txt(g, _data.Root, _fMono, new Point(x, y), P.InkFaint, TextFormatFlags.NoPrefix);
             y += 26;
-            TextRenderer.DrawText(g, "点左边任意一层，摊开那段时间。", _fSmall, new Point(x, y), P.InkFaint, TextFormatFlags.NoPrefix);
+            Txt(g, "点左边任意一层，摊开那段时间。", _fSmall, new Point(x, y), P.InkFaint, TextFormatFlags.NoPrefix);
         }
 
         int Block(Graphics g, int x, int y, int w, string title, FileItem it)
         {
-            TextRenderer.DrawText(g, title, _fSmall, new Point(x, y), P.InkFaint, TextFormatFlags.NoPrefix);
+            Txt(g, title, _fSmall, new Point(x, y), P.InkFaint, TextFormatFlags.NoPrefix);
             y += 19;
             if (it == null)
             {
-                TextRenderer.DrawText(g, "—", _fBody, new Point(x, y), P.InkFaint, TextFormatFlags.NoPrefix);
+                Txt(g, "—", _fBody, new Point(x, y), P.InkFaint, TextFormatFlags.NoPrefix);
                 return y + 30;
             }
             var rc = new Rectangle(x, y, w, 18);
-            TextRenderer.DrawText(g, it.Name, _fBody, rc, P.Ink,
+            Txt(g, it.Name, _fBody, rc, P.Ink,
                 TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
             y += 19;
             string sub = FmtSize(it.Size) + " · " + DaysAgo(it.MTime) + " 天没动";
-            TextRenderer.DrawText(g, sub, _fSmall, new Point(x, y), P.Accent, TextFormatFlags.NoPrefix);
+            Txt(g, sub, _fSmall, new Point(x, y), P.Accent, TextFormatFlags.NoPrefix);
             return y + 30;
         }
 
         void DrawLayerPanel(Graphics g, Layer L, int x, int y, int w)
         {
-            TextRenderer.DrawText(g, L.Label, _fHead, new Point(x, y), P.Ink, TextFormatFlags.NoPrefix);
+            Txt(g, L.Label, _fHead, new Point(x, y), P.Ink, TextFormatFlags.NoPrefix);
             y += 27;
-            TextRenderer.DrawText(g, L.Count.ToString("N0") + " 个文件 · " + FmtSize(L.Bytes) + " · " + L.Sub,
+            Txt(g, L.Count.ToString("N0") + " 个文件 · " + FmtSize(L.Bytes) + " · " + L.Sub,
                 _fSmall, new Point(x, y), P.InkFaint, TextFormatFlags.NoPrefix);
             y += 24;
 
@@ -515,8 +767,8 @@ namespace FileArchaeologist
                 using (var br = new SolidBrush(Types.Colors[k]))
                     g.FillRectangle(br, tx, y, 10, 10);
                 string s = Types.Names[k] + " " + L.Types[k].ToString("N0");
-                TextRenderer.DrawText(g, s, _fSmall, new Point(tx + 14, y - 2), P.InkSoft, TextFormatFlags.NoPrefix);
-                tx += 14 + TextRenderer.MeasureText(s, _fSmall).Width + 12;
+                Txt(g, s, _fSmall, new Point(tx + 14, y - 2), P.InkSoft, TextFormatFlags.NoPrefix);
+                tx += 14 + MeasureTxt(g, s, _fSmall).Width + 12;
                 if (tx > x + w - 70) { tx = x; y += 20; }
             }
             y += 26;
@@ -524,7 +776,7 @@ namespace FileArchaeologist
             y += 10;
 
             _rowY.Clear();
-            int rowH = 26;
+            int rowH = RowH;
             int listTop = y;
             _rowYBase = listTop;
             int listH = _areaPnl.Bottom - 14 - listTop;
@@ -537,18 +789,20 @@ namespace FileArchaeologist
             var oldClip = g.Clip;
             g.SetClip(clip);
 
-            for (int i = 0; i < count; i++)
+            // 只画可见的行（层里可能有几万个文件，全量遍历会拖慢拖动）
+            int first = Math.Max(0, _fileScroll / rowH);
+            int last = Math.Min(count - 1, (_fileScroll + listH) / rowH);
+            for (int i = first; i <= last; i++)
             {
                 int ry = listTop + i * rowH - _fileScroll;
                 _rowY.Add(ry);
-                if (ry + rowH < listTop || ry > listTop + listH) continue;
                 var it = L.Items[i];
                 if (i % 2 == 0)
                     using (var br = new SolidBrush(Color.FromArgb(24, 160, 140, 100)))
                         g.FillRectangle(br, x - 6, ry, w + 12, rowH);
 
                 // 徽章
-                var brc = new Rectangle(x, ry + 6, 48, 15);
+                var brc = new Rectangle(x, ry + 7, 48, 17);
                 using (var path = RoundRect(brc, 3))
                 {
                     using (var br = new SolidBrush(Color.FromArgb(28, Types.Colors[it.Type].R, Types.Colors[it.Type].G, Types.Colors[it.Type].B)))
@@ -556,17 +810,17 @@ namespace FileArchaeologist
                     using (var pn = new Pen(Color.FromArgb(120, Types.Colors[it.Type].R, Types.Colors[it.Type].G, Types.Colors[it.Type].B)))
                         g.DrawPath(pn, path);
                 }
-                TextRenderer.DrawText(g, Types.Names[it.Type], _fSmall,
+                Txt(g, Types.Names[it.Type], _fSmall,
                     new Rectangle(brc.X, brc.Y - 1, brc.Width, brc.Height), Types.Colors[it.Type],
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
-                var nr = new Rectangle(x + 56, ry + 4, w - 56 - 96, 19);
-                TextRenderer.DrawText(g, it.Name, _fBody, nr, P.Ink,
+                var nr = new Rectangle(x + 56, ry + 5, w - 56 - 118, 21);
+                Txt(g, it.Name, _fBody, nr, P.Ink,
                     TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
 
                 string meta = FmtSize(it.Size) + " · " + DaysAgo(it.MTime) + "天";
-                var mr = new Rectangle(x + w - 92, ry + 4, 92, 19);
-                TextRenderer.DrawText(g, meta, _fSmall, mr, P.InkFaint,
+                var mr = new Rectangle(x + w - 114, ry + 5, 114, 21);
+                Txt(g, meta, _fSmall, mr, P.InkFaint,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
             }
             g.Clip = oldClip;
@@ -608,44 +862,12 @@ namespace FileArchaeologist
             {
                 left = "还没挖过 · 选一个盘开始";
             }
-            TextRenderer.DrawText(g, left, _fSmall, new Rectangle(24, h - 38, ClientSize.Width - 240, 22),
+            Txt(g, left, _fSmall, new Rectangle(24, h - 38, ClientSize.Width - 240, 22),
                 P.InkFaint, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
 
-            string right = _bigMode ? "双击开文件 · 右键定位" : "左键挖层 · 双击开文件 · 右键定位";
-            TextRenderer.DrawText(g, right, _fSmall, new Rectangle(ClientSize.Width - 340, h - 38, 316, 22),
+            string right = _bigMode ? "双击开文件 · 右键定位" : "按住拖动日期线 · 双击开文件 · 右键定位";
+            Txt(g, right, _fSmall, new Rectangle(ClientSize.Width - 340, h - 38, 316, 22),
                 P.InkFaint, TextFormatFlags.Right | TextFormatFlags.NoPrefix);
-        }
-
-        Rectangle HoverRect()
-        {
-            if (_hoverLayer < 0 || _hoverLayer >= _layers.Count) return Rectangle.Empty;
-            if (_mx < 0 || _mx > _areaTl.Right || _my < _areaTl.Top || _my > _areaTl.Bottom) return Rectangle.Empty;
-            int w = 210, h = 74;
-            int x = Math.Min(_mx + 16, ClientSize.Width - w - 12);
-            int y = _my + 18;
-            if (y + h > ClientSize.Height - 50) y = _my - h - 10;
-            return new Rectangle(x, y, w, h);
-        }
-
-        void DrawHover(Graphics g)
-        {
-            Rectangle r = HoverRect();
-            if (r.IsEmpty) return;
-            Layer L = _layers[_hoverLayer];
-            string l1 = L.Sub;
-            string l2 = L.Count.ToString("N0") + " 个文件 · " + FmtSize(L.Bytes);
-            int dominant = 0;
-            for (int k = 1; k < 10; k++) if (L.Types[k] > L.Types[dominant]) dominant = k;
-            string l3 = "多是" + Types.Names[dominant];
-
-            using (var path = RoundRect(r, 6))
-            {
-                using (var br = new SolidBrush(Color.FromArgb(255, 252, 246, 232))) g.FillPath(br, path);
-                using (var pn = new Pen(Color.FromArgb(200, 190, 170))) g.DrawPath(pn, path);
-            }
-            TextRenderer.DrawText(g, l1, _fSmall, new Point(r.X + 12, r.Y + 9), P.InkFaint, TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(g, l2, _fBody, new Point(r.X + 12, r.Y + 27), P.Ink, TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(g, l3, _fSmall, new Point(r.X + 12, r.Y + 49), P.Accent, TextFormatFlags.NoPrefix);
         }
 
         // ── 工具 ─────────────────────────────────────
