@@ -320,25 +320,32 @@ namespace FileArchaeologist
             var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
             {
-                // 竖直渐变：越往下越深（渐变压缩在前 1100px，历史再长也不会被拉平）
-                int rampH = Math.Min(h, 1100);
-                using (var brush = new LinearGradientBrush(new Rectangle(0, 0, w, rampH),
+                // 竖直渐变：从近纸色一路走到深褐，越往下越古老。
+                // 用多色标让前 1/4 就明显变深，否则一屏只看得到 20% 的渐变，像一块纯色。
+                using (var brush = new LinearGradientBrush(new Rectangle(0, 0, w, h),
                            P.LayerNew, P.LayerOld, LinearGradientMode.Vertical))
-                    g.FillRectangle(brush, new Rectangle(0, 0, w, rampH));
-                if (h > rampH)
-                    using (var br = new SolidBrush(P.LayerOld))
-                        g.FillRectangle(br, new Rectangle(0, rampH, w, h - rampH));
+                {
+                    brush.InterpolationColors = new ColorBlend
+                    {
+                        Colors = new Color[]
+                        {
+                            Color.FromArgb(250, 245, 231),
+                            Color.FromArgb(236, 227, 207),
+                            Color.FromArgb(214, 196, 164),
+                            Color.FromArgb(182, 154, 116),
+                            Color.FromArgb(150, 118, 82),
+                            Color.FromArgb(112, 80, 52),
+                            Color.FromArgb(74, 46, 30)
+                        },
+                        Positions = new float[] { 0f, 0.10f, 0.22f, 0.38f, 0.55f, 0.75f, 1f }
+                    };
+                    g.FillRectangle(brush, new Rectangle(0, 0, w, h));
+                }
 
-                // 岩石材质（镜像平铺，接缝自动吻合）
+                // 岩石材质（镜像平铺，接缝自动吻合）；透明度压得低，只贡献颗粒不抢明暗
                 if (_strata != null)
                     using (var tb = new TextureBrush(_strata, WrapMode.TileFlipXY))
                         g.FillRectangle(tb, new Rectangle(0, 0, w, h));
-
-                // 纹理把明暗压平了，补一层竖向阴影找回「深处更暗」
-                using (var lgb = new LinearGradientBrush(new Rectangle(0, 0, w, rampH),
-                           Color.FromArgb(0, 40, 26, 16), Color.FromArgb(96, 34, 20, 12),
-                           LinearGradientMode.Vertical))
-                    g.FillRectangle(lgb, new Rectangle(0, 0, w, rampH));
 
                 // 每段的层理、化石、碎石，以及段与段之间的界线
                 int acc = 0;
@@ -367,11 +374,11 @@ namespace FileArchaeologist
             Color c;
             switch ((int)((hv >> 7) % 5))
             {
-                case 0: c = Color.FromArgb(20, 236, 194, 104); break;
-                case 1: c = Color.FromArgb(18, 104, 134, 118); break;
-                case 2: c = Color.FromArgb(22, 198, 112, 64); break;
-                case 3: c = Color.FromArgb(24, 255, 246, 214); break;
-                default: c = Color.FromArgb(24, 42, 50, 66); break;
+                case 0: c = Color.FromArgb(13, 236, 194, 104); break;
+                case 1: c = Color.FromArgb(11, 104, 134, 118); break;
+                case 2: c = Color.FromArgb(14, 198, 112, 64); break;
+                case 3: c = Color.FromArgb(15, 255, 246, 214); break;
+                default: c = Color.FromArgb(15, 42, 50, 66); break;
             }
             using (var br = new SolidBrush(c))
                 g.FillRectangle(br, 0, top, w, hh);

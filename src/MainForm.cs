@@ -156,7 +156,7 @@ namespace FileArchaeologist
                                 new float[]{1,0,0,0,0},
                                 new float[]{0,1,0,0,0},
                                 new float[]{0,0,1,0,0},
-                                new float[]{0,0,0,0.68f,0},
+                                new float[]{0,0,0,0.34f,0},
                                 new float[]{0,0,0,0,1}
                             });
                             var ia = new System.Drawing.Imaging.ImageAttributes();
