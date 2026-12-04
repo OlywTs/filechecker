@@ -320,8 +320,8 @@ namespace FileArchaeologist
             var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
             {
-                // 竖直渐变：越往下越深
-                int rampH = Math.Min(h, Math.Max(1200, _areaTl.Height * 2));
+                // 竖直渐变：越往下越深（渐变压缩在前 1100px，历史再长也不会被拉平）
+                int rampH = Math.Min(h, 1100);
                 using (var brush = new LinearGradientBrush(new Rectangle(0, 0, w, rampH),
                            P.LayerNew, P.LayerOld, LinearGradientMode.Vertical))
                     g.FillRectangle(brush, new Rectangle(0, 0, w, rampH));
@@ -347,14 +347,61 @@ namespace FileArchaeologist
                     var b = _bands[i];
                     int hh = Math.Min(b.Height, h - acc);
                     if (hh <= 0) break;
+                    BandTint(g, i, acc, hh, w);          // 每段一种岩性色调
                     DrawStrataDetails(g, i, acc, hh, 0, w - 4);
-                    if (acc > 0)
-                        using (var pn = new Pen(Color.FromArgb(110, 92, 66, 40), 1f))
-                            g.DrawLine(pn, 0, acc, w, acc);
+                    if (acc > 0) DrawBandEdge(g, acc, w);
                     acc += b.Height;
                 }
+
+                // 两侧压暗，整块看起来像一段岩芯
+                DrawRockVignette(g, w, h);
             }
             _rockBg = bmp;
+        }
+
+        /// 每段岩层给一层很淡的岩性色调：砂岩偏金、页岩偏青、泥岩偏红棕、灰岩偏浅、板岩偏深。
+        void BandTint(Graphics g, int idx, int top, int hh, int w)
+        {
+            uint hv = (uint)(idx * 2654435761u) + 0x9E3779B9u;
+            hv = hv * 1103515245u + 12345u;
+            Color c;
+            switch ((int)((hv >> 7) % 5))
+            {
+                case 0: c = Color.FromArgb(20, 236, 194, 104); break;
+                case 1: c = Color.FromArgb(18, 104, 134, 118); break;
+                case 2: c = Color.FromArgb(22, 198, 112, 64); break;
+                case 3: c = Color.FromArgb(24, 255, 246, 214); break;
+                default: c = Color.FromArgb(24, 42, 50, 66); break;
+            }
+            using (var br = new SolidBrush(c))
+                g.FillRectangle(br, 0, top, w, hh);
+        }
+
+        /// 段与段之间：上方一点阴影、一条暗线、一条高光，做出岩层被叠起来的厚度感
+        void DrawBandEdge(Graphics g, int y, int w)
+        {
+            using (var sh = new LinearGradientBrush(new Rectangle(0, y, w, 14),
+                       Color.FromArgb(76, 26, 16, 8), Color.FromArgb(0, 26, 16, 8),
+                       LinearGradientMode.Vertical))
+                g.FillRectangle(sh, 0, y, w, 14);
+            using (var pn = new Pen(Color.FromArgb(120, 40, 26, 14), 1f))
+                g.DrawLine(pn, 0, y, w, y);
+            using (var pn = new Pen(Color.FromArgb(74, 255, 246, 222), 1f))
+                g.DrawLine(pn, 0, y + 1, w, y + 1);
+        }
+
+        /// 左右两侧压暗，让整块岩层看起来像一段圆柱形的岩芯
+        void DrawRockVignette(Graphics g, int w, int h)
+        {
+            int ew = Math.Min(40, Math.Max(12, w / 7));
+            using (var lg = new LinearGradientBrush(new Rectangle(0, 0, ew, h),
+                       Color.FromArgb(92, 30, 18, 10), Color.FromArgb(0, 30, 18, 10),
+                       LinearGradientMode.Horizontal))
+                g.FillRectangle(lg, 0, 0, ew, h);
+            using (var lg = new LinearGradientBrush(new Rectangle(w - ew, 0, ew, h),
+                       Color.FromArgb(0, 30, 18, 10), Color.FromArgb(92, 30, 18, 10),
+                       LinearGradientMode.Horizontal))
+                g.FillRectangle(lg, w - ew, 0, ew, h);
         }
 
         // ── 岩石感：沉积层理 + 化石印痕 ────────────────────────────────
