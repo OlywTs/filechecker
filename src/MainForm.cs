@@ -50,7 +50,7 @@ namespace FileArchaeologist
         int _rowYBase;
 
         // 布局常量（标签列 / 列表行高）
-        const int LabelW = 312;   // 左侧整列：放 168px 大饼图；岩层相应缩窄约 1/4
+        int _labelW = 312;        // 左侧整列宽度（随窗口宽度变化，见 LayoutAreas）
         const int RowH = 30;
 
         // 拖动日期判定线
@@ -230,6 +230,7 @@ namespace FileArchaeologist
             int w = ClientSize.Width, h = ClientSize.Height;
             _areaTl = new Rectangle(24, 74, (int)(w * 0.605) - 24, h - 74 - 46);
             _areaPnl = new Rectangle(_areaTl.Right + 18, 74, w - _areaTl.Right - 18 - 24, h - 74 - 46);
+            _labelW = Math.Max(140, Math.Min(360, (int)(_areaTl.Width * 0.45)));
             if (_areaPnl.Width < 220) _areaPnl.Width = 220;
         }
 
@@ -580,8 +581,8 @@ namespace FileArchaeologist
 
         Rectangle RockRect()
         {
-            int bx = _areaTl.Left + LabelW + 4;
-            int bw = _areaTl.Width - LabelW - 4 - 14;
+            int bx = _areaTl.Left + _labelW + 4;
+            int bw = _areaTl.Width - _labelW - 4 - 14;
             int top = _areaTl.Top + PlateH;
             return new Rectangle(bx, top, bw, Math.Max(12, _areaTl.Bottom - top));
         }
