@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace FileArchaeologist
@@ -125,26 +126,95 @@ namespace FileArchaeologist
             }
         }
 
+        // ── 用 FindFirstFileExW 一次枚举拿齐名字/大小/时间 ──────────────
+        // FileInfo 每个文件要打好几次 syscall，换成一次枚举能快一倍以上。
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct WIN32_FIND_DATAW
+        {
+            public uint dwFileAttributes;
+            public uint ftCreationTimeLow, ftCreationTimeHigh;
+            public uint ftLastAccessTimeLow, ftLastAccessTimeHigh;
+            public uint ftLastWriteTimeLow, ftLastWriteTimeHigh;
+            public uint nFileSizeHigh, nFileSizeLow;
+            public uint dwReserved0, dwReserved1;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string cFileName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)]
+            public string cAlternateFileName;
+        }
+
+        const int FindExInfoBasic = 1;
+        const int FIND_FIRST_EX_LARGE_FETCH = 2;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr FindFirstFileExW(string lpFileName, int fInfoLevelId,
+            out WIN32_FIND_DATAW lpFindFileData, int fSearchOp, IntPtr lpSearchFilter, int dwAdditionalFlags);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool FindNextFileW(IntPtr hFindFile, out WIN32_FIND_DATAW lpFindFileData);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool FindClose(IntPtr hFindFile);
+
+        const uint FILE_ATTRIBUTE_DIRECTORY = 0x10;
+        const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
+
+        static void InsertOldest(List<FileItem> list, FileItem it)
+        {
+            int i = list.Count;
+            while (i > 0 && list[i - 1].MTime > it.MTime) i--;
+            list.Insert(i, it);
+            if (list.Count > 20) list.RemoveAt(list.Count - 1);
+        }
+
+        static void InsertBiggest(List<FileItem> list, FileItem it)
+        {
+            int i = list.Count;
+            while (i > 0 && list[i - 1].Size < it.Size) i--;
+            list.Insert(i, it);
+            if (list.Count > 20) list.RemoveAt(list.Count - 1);
+        }
+
         void ProcessDir(string dir, WorkerState st)
         {
             if (Cancelled) return;
             Current = dir;
 
-            DirectoryInfo di;
-            try { di = new DirectoryInfo(dir); } catch { return; }
-            if (!di.Exists) return;
+            string pattern = "\\\\?\\" + dir + "\\*";
+            WIN32_FIND_DATAW fd;
+            IntPtr h = FindFirstFileExW(pattern, FindExInfoBasic, out fd,
+                                       0, IntPtr.Zero, FIND_FIRST_EX_LARGE_FETCH);
+            if (h == new IntPtr(-1)) return;
 
+            var subs = new List<string>();
+            DateTime now = DateTime.Now;
             try
             {
-                foreach (var f in di.EnumerateFiles())
+                while (true)
                 {
                     if (Cancelled) return;
-                    try
+                    string name = fd.cFileName;
+                    if (name == "." || name == "..")
                     {
-                        long len = f.Length;
-                        DateTime mt = f.LastWriteTime;
-                        if (mt > DateTime.Now) mt = DateTime.Now;   // 未来时间戳统一压到今天
-                        string ext = System.IO.Path.GetExtension(f.Name);
+                        if (!FindNextFileW(h, out fd)) break;
+                        continue;
+                    }
+
+                    bool isDir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                    bool isLink = (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+
+                    if (isDir)
+                    {
+                        if (!isLink && !SkipDirs.Contains(name))
+                            subs.Add(dir + "\\" + name);
+                    }
+                    else if (!isLink)
+                    {
+                        long len = ((long)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+                        long ft = ((long)fd.ftLastWriteTimeHigh << 32) | fd.ftLastWriteTimeLow;
+                        DateTime mt = DateTime.FromFileTimeUtc(ft).ToLocalTime();
+                        if (mt > now) mt = now;
+                        string ext = System.IO.Path.GetExtension(name);
                         int type = Types.Classify(ext);
 
                         if (_minSize > 0)
@@ -152,74 +222,56 @@ namespace FileArchaeologist
                             if (len >= _minSize)
                             {
                                 var it = new FileItem();
-                                it.Path = f.FullName; it.Size = len; it.MTime = mt; it.Type = type;
+                                it.Path = dir + "\\" + name;
+                                it.Size = len; it.MTime = mt; it.Type = type;
                                 st.BigFiles.Add(it);
                             }
-                            Interlocked.Increment(ref Scanned);
-                            continue;
                         }
+                        else
+                        {
+                            int day = mt.Year * 10000 + mt.Month * 100 + mt.Day;
 
-                        int day = mt.Year * 10000 + mt.Month * 100 + mt.Day;
+                            DayBucket b;
+                            if (!st.Days.TryGetValue(day, out b))
+                            {
+                                b = new DayBucket();
+                                b.Day = day;
+                                st.Days[day] = b;
+                            }
+                            b.Count++;
+                            b.Bytes += len;
+                            b.Types[type]++;
 
-                        DayBucket b;
-                        if (!st.Days.TryGetValue(day, out b))
-                        {
-                            b = new DayBucket();
-                            b.Day = day;
-                            st.Days[day] = b;
-                        }
-                        b.Count++;
-                        b.Bytes += len;
-                        b.Types[type]++;
-
-                        if (b.Items.Count < 400)
-                        {
-                            var it = new FileItem();
-                            it.Path = f.FullName;
-                            it.Size = len;
-                            it.MTime = mt;
-                            it.Type = type;
-                            b.Items.Add(it);
-                        }
-                        if (st.Oldest.Count < 20 || mt < st.Oldest[st.Oldest.Count - 1].MTime)
-                        {
-                            var it = new FileItem();
-                            it.Path = f.FullName; it.Size = len; it.MTime = mt; it.Type = type;
-                            st.Oldest.Add(it);
-                            st.Oldest.Sort(CompareOld);
-                            if (st.Oldest.Count > 20) st.Oldest.RemoveAt(st.Oldest.Count - 1);
-                        }
-                        if (st.Biggest.Count < 20 || len > st.Biggest[st.Biggest.Count - 1].Size)
-                        {
-                            var it = new FileItem();
-                            it.Path = f.FullName; it.Size = len; it.MTime = mt; it.Type = type;
-                            st.Biggest.Add(it);
-                            st.Biggest.Sort(CompareBig);
-                            if (st.Biggest.Count > 20) st.Biggest.RemoveAt(st.Biggest.Count - 1);
+                            if (b.Items.Count < 400)
+                            {
+                                var it = new FileItem();
+                                it.Path = dir + "\\" + name;
+                                it.Size = len; it.MTime = mt; it.Type = type;
+                                b.Items.Add(it);
+                            }
+                            if (st.Oldest.Count < 20 || mt < st.Oldest[st.Oldest.Count - 1].MTime)
+                            {
+                                var it = new FileItem();
+                                it.Path = dir + "\\" + name;
+                                it.Size = len; it.MTime = mt; it.Type = type;
+                                InsertOldest(st.Oldest, it);
+                            }
+                            if (st.Biggest.Count < 20 || len > st.Biggest[st.Biggest.Count - 1].Size)
+                            {
+                                var it = new FileItem();
+                                it.Path = dir + "\\" + name;
+                                it.Size = len; it.MTime = mt; it.Type = type;
+                                InsertBiggest(st.Biggest, it);
+                            }
                         }
                         Interlocked.Increment(ref Scanned);
                     }
-                    catch { }
-                }
-            }
-            catch { }
 
-            List<string> subs = new List<string>();
-            try
-            {
-                foreach (var d in di.EnumerateDirectories())
-                {
-                    if (Cancelled) return;
-                    try
-                    {
-                        if ((d.Attributes & FileAttributes.ReparsePoint) != 0) continue;
-                        if (SkipDirs.Contains(d.Name)) continue;
-                        subs.Add(d.FullName);
-                    }
-                    catch { }
+                    if (!FindNextFileW(h, out fd)) break;
                 }
             }
             catch { }
+            finally { FindClose(h); }
 
             if (subs.Count > 0)
             {
