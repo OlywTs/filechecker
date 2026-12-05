@@ -313,9 +313,9 @@ namespace FileArchaeologist
         void DrawDiskPlate(Graphics g, Rectangle area)
         {
             BuildTypeShare();
-            const int pw = 128, ph = 224;
+            const int pw = 236, ph = 302;
             int py = area.Top + Math.Max(6, (area.Height - ph) / 2);
-            var plate = new Rectangle(area.Left + 2, py, pw, ph);
+            var plate = new Rectangle(area.Left + 8, py, pw, ph);
 
             using (var path = RoundRect(plate, 8))
             {
@@ -328,10 +328,10 @@ namespace FileArchaeologist
             var oldClip = g.Clip;
             g.SetClip(plate);
 
-            Txt(g, "类型占比", _fSmall, new Point(plate.Left + 10, plate.Top + 8), P.Accent,
+            Txt(g, "类型占比", _fSmall, new Point(plate.Left + 14, plate.Top + 10), P.Accent,
                 TextFormatFlags.NoPrefix);
             Txt(g, _shareTotal > 0 ? FmtSize(_shareTotal) : "—", _fSmall,
-                new Rectangle(plate.Right - 66, plate.Top + 8, 56, 14), P.InkFaint,
+                new Rectangle(plate.Right - 86, plate.Top + 10, 72, 14), P.InkFaint,
                 TextFormatFlags.Right | TextFormatFlags.NoPrefix);
 
             if (_shareTotal <= 0)
@@ -344,7 +344,7 @@ namespace FileArchaeologist
             }
 
             // 甜甜圈
-            var pie = new Rectangle(plate.Left + 16, plate.Top + 28, 96, 96);
+            var pie = new Rectangle(plate.Left + 34, plate.Top + 30, 168, 168);
             double a0 = -90.0;
             for (int k = 0; k < 10; k++)
             {
@@ -354,7 +354,7 @@ namespace FileArchaeologist
                     g.FillPie(br, pie, (float)a0, (float)sweep);
                 a0 += sweep;
             }
-            var hole = new Rectangle(pie.Left + 26, pie.Top + 26, pie.Width - 52, pie.Height - 52);
+            var hole = new Rectangle(pie.Left + 46, pie.Top + 46, pie.Width - 92, pie.Height - 92);
             using (var br = new SolidBrush(Color.FromArgb(250, 250, 245, 232)))
                 g.FillEllipse(br, hole);
             using (var pn = new Pen(Color.FromArgb(140, 120, 96, 60)))
@@ -364,9 +364,9 @@ namespace FileArchaeologist
             }
 
             // 图例：最大的 5 类 + 其余
-            int lx = plate.Left + 10;
-            int ly = plate.Top + 132;
-            int lw = plate.Width - 20;
+            int lx = plate.Left + 14;
+            int ly = plate.Top + 204;
+            int lw = plate.Width - 28;
             int shown = 0;
             long rest = 0;
             var used = new bool[10];

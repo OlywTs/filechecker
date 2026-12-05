@@ -50,7 +50,7 @@ namespace FileArchaeologist
         int _rowYBase;
 
         // 布局常量（标签列 / 列表行高）
-        const int LabelW = 190;   // 左侧留出整列宽度放类型占比饼图
+        const int LabelW = 312;   // 左侧整列：放 168px 大饼图；岩层相应缩窄约 1/4
         const int RowH = 30;
 
         // 拖动日期判定线
