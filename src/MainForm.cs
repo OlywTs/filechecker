@@ -66,7 +66,7 @@ namespace FileArchaeologist
         List<int> _legendKeys = new List<int>();
 
         // 左上角常驻：全盘各类文件的体积占比
-        const int PlateH = 136;
+        const int PlateH = 0;     // 岩层从绘图区顶端开始，占比图浮在左栏正中
         string _duRoot = "";
         long _duTotal, _duFree;
         DateTime _duAt = DateTime.MinValue;

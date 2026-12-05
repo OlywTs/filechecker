@@ -309,11 +309,13 @@ namespace FileArchaeologist
         }
 
         // 左栏常驻小牌：这个盘用了多少 / 一共多少
-        // 左侧常驻：整个盘里各类文件按体积的占比（饼图 + 图例，整块落在岩层左边的空列里）
+        // 左栏正中：整个盘里各类文件按体积的占比（饼图在上、图例在下，整块浮在岩层左边）
         void DrawDiskPlate(Graphics g, Rectangle area)
         {
             BuildTypeShare();
-            var plate = new Rectangle(area.Left, area.Top, LabelW, PlateH - 16);
+            const int pw = 124, ph = 186;
+            int py = area.Top + Math.Max(6, (area.Height - ph) / 2);
+            var plate = new Rectangle(area.Left + 2, py, pw, ph);
 
             using (var path = RoundRect(plate, 8))
             {
@@ -326,23 +328,23 @@ namespace FileArchaeologist
             var oldClip = g.Clip;
             g.SetClip(plate);
 
-            Txt(g, "类型占比", _fSmall, new Point(plate.Left + 12, plate.Top + 7), P.Accent,
+            Txt(g, "类型占比", _fSmall, new Point(plate.Left + 10, plate.Top + 8), P.Accent,
                 TextFormatFlags.NoPrefix);
             Txt(g, _shareTotal > 0 ? FmtSize(_shareTotal) : "—", _fSmall,
-                new Rectangle(plate.Right - 92, plate.Top + 7, 80, 15), P.InkFaint,
+                new Rectangle(plate.Right - 66, plate.Top + 8, 56, 14), P.InkFaint,
                 TextFormatFlags.Right | TextFormatFlags.NoPrefix);
 
             if (_shareTotal <= 0)
             {
-                Txt(g, "扫描后显示类型占比", _fSmall,
-                    new Rectangle(plate.Left + 12, plate.Top + 52, plate.Width - 24, 18), P.InkFaint,
+                Txt(g, "扫描后显示占比", _fSmall,
+                    new Rectangle(plate.Left + 10, plate.Top + 80, plate.Width - 20, 18), P.InkFaint,
                     TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
                 g.Clip = oldClip;
                 return;
             }
 
-            // 饼图（甜甜圈）
-            var pie = new Rectangle(plate.Left + 10, plate.Top + 32, 64, 64);
+            // 甜甜圈
+            var pie = new Rectangle(plate.Left + 34, plate.Top + 30, 56, 56);
             double a0 = -90.0;
             for (int k = 0; k < 10; k++)
             {
@@ -352,7 +354,7 @@ namespace FileArchaeologist
                     g.FillPie(br, pie, (float)a0, (float)sweep);
                 a0 += sweep;
             }
-            var hole = new Rectangle(pie.Left + 18, pie.Top + 18, pie.Width - 36, pie.Height - 36);
+            var hole = new Rectangle(pie.Left + 16, pie.Top + 16, pie.Width - 32, pie.Height - 32);
             using (var br = new SolidBrush(Color.FromArgb(250, 250, 245, 232)))
                 g.FillEllipse(br, hole);
             using (var pn = new Pen(Color.FromArgb(140, 120, 96, 60)))
@@ -362,9 +364,9 @@ namespace FileArchaeologist
             }
 
             // 图例：最大的 5 类 + 其余
-            int lx = plate.Left + 86;
-            int ly = plate.Top + 26;
-            int lw = plate.Right - lx - 12;
+            int lx = plate.Left + 10;
+            int ly = plate.Top + 94;
+            int lw = plate.Width - 20;
             int shown = 0;
             long rest = 0;
             var used = new bool[10];
@@ -381,11 +383,11 @@ namespace FileArchaeologist
                 if (shown < 5)
                 {
                     using (var br = new SolidBrush(Types.Colors[best]))
-                        g.FillRectangle(br, lx, ly + 3, 8, 8);
-                    Txt(g, Types.Names[best], _fSmall, new Rectangle(lx + 13, ly, lw - 13 - 34, 15), P.InkSoft,
+                        g.FillRectangle(br, lx, ly + 4, 7, 7);
+                    Txt(g, Types.Names[best], _fSmall, new Rectangle(lx + 11, ly, lw - 11 - 40, 14), P.InkSoft,
                         TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
                     Txt(g, (_shareBytes[best] * 100.0 / _shareTotal).ToString("0.0") + "%", _fSmall,
-                        new Rectangle(lx + lw - 34, ly, 34, 15), P.InkSoft,
+                        new Rectangle(lx + lw - 40, ly, 40, 14), P.InkSoft,
                         TextFormatFlags.Right | TextFormatFlags.NoPrefix);
                     ly += 14;
                     shown++;
@@ -395,14 +397,14 @@ namespace FileArchaeologist
                     rest += _shareBytes[best];
                 }
             }
-            if (rest > 0 && ly + 15 <= plate.Bottom - 6)
+            if (rest > 0 && ly + 14 <= plate.Bottom - 6)
             {
                 using (var br = new SolidBrush(Color.FromArgb(190, 150, 144, 136)))
-                    g.FillRectangle(br, lx, ly + 3, 8, 8);
-                Txt(g, "其余", _fSmall, new Rectangle(lx + 13, ly, lw - 13 - 34, 15), P.InkFaint,
+                    g.FillRectangle(br, lx, ly + 4, 7, 7);
+                Txt(g, "其余", _fSmall, new Rectangle(lx + 11, ly, lw - 11 - 40, 14), P.InkFaint,
                     TextFormatFlags.NoPrefix);
                 Txt(g, (rest * 100.0 / _shareTotal).ToString("0.0") + "%", _fSmall,
-                    new Rectangle(lx + lw - 34, ly, 34, 15), P.InkFaint,
+                    new Rectangle(lx + lw - 40, ly, 40, 14), P.InkFaint,
                     TextFormatFlags.Right | TextFormatFlags.NoPrefix);
             }
 
