@@ -12,7 +12,7 @@ if not exist "%CSC%" (
 )
 
 echo 正在编译...
-"%CSC%" /nologo /codepage:65001 /target:winexe /out:FileArchaeologist.exe /optimize+ /resource:assets\strata.jpg,FileArchaeologist.strata.jpg /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /recurse:src\*.cs
+"%CSC%" /nologo /codepage:65001 /target:winexe /out:FileArchaeologist.exe /optimize+ /win32icon:assets\app.ico /resource:assets\strata.jpg,FileArchaeologist.strata.jpg /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /recurse:src\*.cs
 
 if %ERRORLEVEL%==0 (
     echo.

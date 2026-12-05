@@ -56,6 +56,21 @@ namespace FileArchaeologist
         // 拖动日期判定线
         bool _drag;
 
+        // 右栏：排序 / 类型筛选
+        int _sortMode;                          // 0=大小 1=时间 2=类型
+        int _typeFilter = -1;                   // -1=全部
+        List<FileItem> _panel = new List<FileItem>();
+        int _panelLayer = -2, _panelSort = -1, _panelType = -2;
+        List<Rectangle> _sortRects = new List<Rectangle>();
+        List<Rectangle> _legendRects = new List<Rectangle>();
+        List<int> _legendKeys = new List<int>();
+
+        // 左侧常驻：当前盘容量占比
+        const int PlateH = 52;
+        string _duRoot = "";
+        long _duTotal, _duFree;
+        DateTime _duAt = DateTime.MinValue;
+
         // 大文件查找
         bool _bigMode;                          // 是否处于大文件视图
         bool _bigScanning;
@@ -561,7 +576,8 @@ namespace FileArchaeologist
         {
             int bx = _areaTl.Left + LabelW + 4;
             int bw = _areaTl.Width - LabelW - 4 - 14;
-            return new Rectangle(bx, _areaTl.Top, bw, _areaTl.Height);
+            int top = _areaTl.Top + PlateH;
+            return new Rectangle(bx, top, bw, Math.Max(12, _areaTl.Bottom - top));
         }
 
         bool InRock(int mx, int my)
@@ -569,11 +585,60 @@ namespace FileArchaeologist
             return RockRect().Contains(mx, my);
         }
 
+        // 左栏常驻：当前盘的容量占比（每 20 秒最多重算一次）
+        void RefreshDiskUsage()
+        {
+            if (DateTime.Now - _duAt < TimeSpan.FromSeconds(20)) return;
+            _duAt = DateTime.Now;
+            try
+            {
+                string r = System.IO.Path.GetPathRoot(_root);
+                if (string.IsNullOrEmpty(r)) { _duRoot = ""; return; }
+                var d = new DriveInfo(r);
+                if (!d.IsReady) { _duRoot = ""; return; }
+                _duRoot = d.Name.TrimEnd('\\');
+                _duTotal = d.TotalSize;
+                _duFree = d.TotalFreeSpace;
+            }
+            catch { _duRoot = ""; }
+        }
+
+        // 右栏列表：按当前排序方式与类型筛选重建（同一层同参数只算一次）
+        void BuildPanel()
+        {
+            if (_selLayer < 0 || _selLayer >= _layers.Count)
+            {
+                _panel.Clear();
+                _panelLayer = -1; _panelSort = _sortMode; _panelType = _typeFilter;
+                return;
+            }
+            if (_panelLayer == _selLayer && _panelSort == _sortMode && _panelType == _typeFilter) return;
+            _panelLayer = _selLayer; _panelSort = _sortMode; _panelType = _typeFilter;
+            _panel.Clear();
+
+            var src = _layers[_selLayer].Items;
+            for (int i = 0; i < src.Count; i++)
+                if (_typeFilter < 0 || src[i].Type == _typeFilter) _panel.Add(src[i]);
+
+            if (_sortMode == 1)
+                _panel.Sort(delegate (FileItem a, FileItem b) { return b.MTime.CompareTo(a.MTime); });
+            else if (_sortMode == 2)
+                _panel.Sort(delegate (FileItem a, FileItem b)
+                {
+                    int r = a.Type.CompareTo(b.Type);
+                    return r != 0 ? r : b.Size.CompareTo(a.Size);
+                });
+            else
+                _panel.Sort(delegate (FileItem a, FileItem b) { return b.Size.CompareTo(a.Size); });
+            _fileScroll = 0;
+        }
+
         // 落钉：把判定线放到鼠标所在的这一天
         void SetPin(int my)
         {
             if (_bands.Count == 0) return;
-            if (my < _areaTl.Top) my = _areaTl.Top;
+            int rockTop = _areaTl.Top + PlateH;
+            if (my < rockTop) my = rockTop;
             if (my > _areaTl.Bottom) my = _areaTl.Bottom;
             DateTime t = TimeAt(my);
             int layer = FindLayerAt(t);
@@ -601,7 +666,8 @@ namespace FileArchaeologist
             if (_drag)
             {
                 // 按住左键拖动 = 拖动日期判定线；拖到上下边缘时自动滚动
-                if (e.Y < _areaTl.Top + 18) _scrollY = Math.Max(0, _scrollY - 12);
+                int rockTop = _areaTl.Top + PlateH;
+                if (e.Y < rockTop + 18) _scrollY = Math.Max(0, _scrollY - 12);
                 else if (e.Y > _areaTl.Bottom - 18)
                 {
                     int maxS = Math.Max(0, _contentH - (_areaTl.Height - 12));
@@ -716,11 +782,26 @@ namespace FileArchaeologist
                 }
                 if (_areaPnl.Contains(e.Location) && _selLayer >= 0)
                 {
+                    for (int i = 0; i < _sortRects.Count; i++)
+                        if (_sortRects[i].Contains(e.Location))
+                        {
+                            _sortMode = i;
+                            Invalidate();
+                            return;
+                        }
+                    for (int i = 0; i < _legendRects.Count; i++)
+                        if (_legendRects[i].Contains(e.Location))
+                        {
+                            int k = _legendKeys[i];
+                            _typeFilter = (_typeFilter == k) ? -1 : k;
+                            Invalidate();
+                            return;
+                        }
                     int idx = RowAt(e.Y);
                     if (idx >= 0)
                     {
                         _selFile = idx;
-                        _ctxItem = _layers[_selLayer].Items[idx];
+                        _ctxItem = _panel[idx];
                         Invalidate();
                     }
                 }
@@ -734,7 +815,7 @@ namespace FileArchaeologist
             int listTop = _rowYBase;
             if (_rowY.Count == 0) return -1;
             int idx = (my - listTop + _fileScroll) / rowH;
-            if (idx < 0 || idx >= _layers[_selLayer].Items.Count) return -1;
+            if (idx < 0 || idx >= _panel.Count) return -1;
             int rowY = listTop + idx * rowH - _fileScroll;
             if (my < rowY || my > rowY + rowH) return -1;
             return idx;
@@ -763,7 +844,7 @@ namespace FileArchaeologist
             }
             if (_selLayer < 0 || _selLayer >= _layers.Count) return;
             int idx = RowAt(e.Y);
-            if (idx >= 0) OpenFile(_layers[_selLayer].Items[idx]);
+            if (idx >= 0) OpenFile(_panel[idx]);
         }
 
         void OnMouseUp(object sender, MouseEventArgs e) { }
@@ -793,7 +874,7 @@ namespace FileArchaeologist
                     int idx = RowAt(e.Y);
                     if (idx >= 0)
                     {
-                        _ctxItem = _layers[_selLayer].Items[idx];
+                        _ctxItem = _panel[idx];
                         _ctx.Show(this, e.Location);
                     }
                 }

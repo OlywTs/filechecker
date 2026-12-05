@@ -191,8 +191,10 @@ namespace FileArchaeologist
         void DrawTimeline(Graphics g)
         {
             var area = _areaTl;
+            var rock = new Rectangle(area.Left, area.Top + PlateH, area.Width,
+                                     Math.Max(20, area.Height - PlateH));
             int scroll = _scrollY;
-            int maxScroll = Math.Max(0, _contentH - (area.Height - 12));
+            int maxScroll = Math.Max(0, _contentH - (rock.Height - 12));
             if (scroll > maxScroll) scroll = maxScroll;
             if (scroll < 0) scroll = 0;
             _scrollY = scroll;
@@ -208,6 +210,7 @@ namespace FileArchaeologist
                 Txt(g, "正在往下挖……", _fHead,
                     new Rectangle(area.Left, area.Top + 120, area.Width, 30), P.InkFaint,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
+                DrawDiskPlate(g, area);
                 return;
             }
             if (_layers.Count == 0 || _bands.Count == 0)
@@ -218,14 +221,15 @@ namespace FileArchaeologist
                 Txt(g, "第一次要扫几分钟，之后会缓存。", _fBody,
                     new Rectangle(area.Left, area.Top + 132, area.Width, 26), P.InkFaint,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
+                DrawDiskPlate(g, area);
                 return;
             }
 
-            int y = area.Top + 6 - scroll;
+            int y = rock.Top + 6 - scroll;
 
             // 1. 整块岩石：渐变+材质+层理+化石全部预烘焙成一张长图，滚动时只做一次贴图
             var oldClip = g.Clip;
-            g.SetClip(area);
+            g.SetClip(rock);
             BuildRockBg(rockW, _contentH);
             if (_rockBg != null && _contentH > 0)
                 g.DrawImage(_rockBg, new Rectangle(bandX, y, rockW, _rockBg.Height));
@@ -238,8 +242,8 @@ namespace FileArchaeologist
                 int top = y + acc;
                 int hh = b.Height;
                 acc += hh;
-                if (top + hh < area.Top) continue;
-                if (top > area.Bottom) break;
+                if (top + hh < rock.Top) continue;
+                if (top > rock.Bottom) break;
                 if (b.Count <= 0) continue;
 
                 int tbx = bandRight - typeW;
@@ -265,8 +269,8 @@ namespace FileArchaeologist
             {
                 int top = y + acc;
                 acc += b.Height;
-                if (top + b.Height < area.Top - 12) continue;
-                if (top > area.Bottom) break;
+                if (top + b.Height < rock.Top - 12) continue;
+                if (top > rock.Bottom) break;
                 Txt(g, b.Label, _fSmall,
                     new Rectangle(area.Left, top + 4, LabelW, 18), P.InkSoft,
                     TextFormatFlags.Right | TextFormatFlags.NoPrefix);
@@ -276,7 +280,7 @@ namespace FileArchaeologist
             if (_pinActive)
             {
                 int py = y + ContentYOf(_pinTime);
-                if (py >= area.Top - 4 && py <= area.Bottom + 4)
+                if (py >= rock.Top - 4 && py <= rock.Bottom + 4)
                 {
                     using (var pn = new Pen(P.Accent, 1.5f))
                         g.DrawLine(pn, bandX - 8, py, bandRight + 2, py);
@@ -284,7 +288,7 @@ namespace FileArchaeologist
                     var sz = MeasureTxt(g, ds, _fSmall);
                     int lx = bandX + 8;
                     int ly = py - 22;
-                    if (ly < area.Top + 2) ly = py + 6;
+                    if (ly < rock.Top + 2) ly = py + 6;
                     var lr = new Rectangle(lx, ly, sz.Width + 14, 18);
                     using (var br = new SolidBrush(P.Panel))
                         g.FillRectangle(br, lr);
@@ -297,7 +301,54 @@ namespace FileArchaeologist
 
             // 5. 时间轴竖线
             using (var pn = new Pen(Color.FromArgb(70, 160, 140, 100)))
-                g.DrawLine(pn, area.Left + LabelW - 4, area.Top + 6, area.Left + LabelW - 4, Math.Min(area.Bottom, y + _contentH));
+                g.DrawLine(pn, area.Left + LabelW - 4, rock.Top + 6, area.Left + LabelW - 4,
+                    Math.Min(rock.Bottom, y + _contentH));
+
+            // 6. 左上角常驻：当前盘容量占比
+            DrawDiskPlate(g, area);
+        }
+
+        // 左栏常驻小牌：这个盘用了多少 / 一共多少
+        void DrawDiskPlate(Graphics g, Rectangle area)
+        {
+            RefreshDiskUsage();
+            var plate = new Rectangle(area.Left, area.Top, LabelW + 4, PlateH - 10);
+            using (var path = RoundRect(plate, 6))
+            {
+                using (var br = new SolidBrush(Color.FromArgb(252, 250, 245, 232)))
+                    g.FillPath(br, path);
+                using (var pn = new Pen(Color.FromArgb(214, 200, 170)))
+                    g.DrawPath(pn, path);
+            }
+
+            if (_duTotal <= 0)
+            {
+                Txt(g, "盘容量未知", _fSmall, new Rectangle(plate.Left + 8, plate.Top + 6, plate.Width - 16, 16),
+                    P.InkFaint, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                return;
+            }
+
+            long used = _duTotal - _duFree;
+            double pct = used / (double)_duTotal;
+
+            Txt(g, _duRoot, _fMono, new Point(plate.Left + 8, plate.Top + 5), P.Accent,
+                TextFormatFlags.NoPrefix);
+            Txt(g, ((int)Math.Round(pct * 100)) + "%", _fSmall,
+                new Rectangle(plate.Right - 44, plate.Top + 5, 36, 16), P.Ink,
+                TextFormatFlags.Right | TextFormatFlags.NoPrefix);
+
+            var bar = new Rectangle(plate.Left + 8, plate.Top + 22, plate.Width - 16, 6);
+            using (var br = new SolidBrush(Color.FromArgb(48, 160, 140, 100)))
+                g.FillRectangle(br, bar);
+            int wUse = (int)Math.Round(bar.Width * pct);
+            if (wUse < 1) wUse = 1;
+            if (wUse > bar.Width) wUse = bar.Width;
+            using (var br = new SolidBrush(P.Accent))
+                g.FillRectangle(br, new Rectangle(bar.Left, bar.Top, wUse, bar.Height));
+
+            Txt(g, FmtSize(used), _fSmall,
+                new Rectangle(plate.Left + 8, plate.Top + 31, plate.Width - 16, 14),
+                P.InkFaint, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
 
         int MaxCount()
@@ -400,15 +451,19 @@ namespace FileArchaeologist
         /// 左右两侧压暗，让整块岩层看起来像一段圆柱形的岩芯
         void DrawRockVignette(Graphics g, int w, int h)
         {
+            // 用逐列实心矩形做渐变：GDI+ 的 LinearGradientBrush 在边界会留一条 1px 硬线
             int ew = Math.Min(40, Math.Max(12, w / 7));
-            using (var lg = new LinearGradientBrush(new Rectangle(0, 0, ew, h),
-                       Color.FromArgb(92, 30, 18, 10), Color.FromArgb(0, 30, 18, 10),
-                       LinearGradientMode.Horizontal))
-                g.FillRectangle(lg, 0, 0, ew, h);
-            using (var lg = new LinearGradientBrush(new Rectangle(w - ew, 0, ew, h),
-                       Color.FromArgb(0, 30, 18, 10), Color.FromArgb(92, 30, 18, 10),
-                       LinearGradientMode.Horizontal))
-                g.FillRectangle(lg, w - ew, 0, ew, h);
+            for (int i = 0; i < ew; i += 2)
+            {
+                double t = 1.0 - i / (double)ew;
+                int a = (int)Math.Round(92 * t * t);
+                if (a <= 0) continue;
+                using (var br = new SolidBrush(Color.FromArgb(a, 30, 18, 10)))
+                {
+                    g.FillRectangle(br, i, 0, 2, h);
+                    g.FillRectangle(br, w - i - 2, 0, 2, h);
+                }
+            }
         }
 
         // ── 岩石感：沉积层理 + 化石印痕 ────────────────────────────────
@@ -805,25 +860,70 @@ namespace FileArchaeologist
 
         void DrawLayerPanel(Graphics g, Layer L, int x, int y, int w)
         {
+            BuildPanel();
+
             Txt(g, L.Label, _fHead, new Point(x, y), P.Ink, TextFormatFlags.NoPrefix);
             y += 27;
             Txt(g, L.Count.ToString("N0") + " 个文件 · " + FmtSize(L.Bytes) + " · " + L.Sub,
                 _fSmall, new Point(x, y), P.InkFaint, TextFormatFlags.NoPrefix);
-            y += 24;
+            y += 22;
 
-            // 类型分布
+            // ── 排序方式 ──
+            _sortRects.Clear();
+            string[] sortNames = { "按大小", "按时间", "按类型" };
+            int sx = x;
+            for (int i = 0; i < sortNames.Length; i++)
+            {
+                var rc = new Rectangle(sx, y, 62, 22);
+                bool on = _sortMode == i;
+                using (var path = RoundRect(rc, 4))
+                {
+                    using (var br = new SolidBrush(on ? P.Accent : Color.FromArgb(26, 160, 140, 100)))
+                        g.FillPath(br, path);
+                    using (var pn = new Pen(on ? P.Accent : Color.FromArgb(190, 214, 198, 170)))
+                        g.DrawPath(pn, path);
+                }
+                Txt(g, sortNames[i], _fSmall, rc, on ? Color.White : P.InkSoft,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                _sortRects.Add(rc);
+                sx += 68;
+            }
+            y += 32;
+
+            // ── 类型分布（点一下只看这一类，再点取消）──
             using (var pn = new Pen(Color.FromArgb(226, 214, 188))) g.DrawLine(pn, x, y, x + w, y);
             y += 10;
+            _legendRects.Clear();
+            _legendKeys.Clear();
             int tx = x;
             for (int k = 0; k < 10; k++)
             {
                 if (L.Types[k] == 0) continue;
-                using (var br = new SolidBrush(Types.Colors[k]))
-                    g.FillRectangle(br, tx, y, 10, 10);
                 string s = Types.Names[k] + " " + L.Types[k].ToString("N0");
-                Txt(g, s, _fSmall, new Point(tx + 14, y - 2), P.InkSoft, TextFormatFlags.NoPrefix);
-                tx += 14 + MeasureTxt(g, s, _fSmall).Width + 12;
-                if (tx > x + w - 70) { tx = x; y += 20; }
+                int sw = MeasureTxt(g, s, _fSmall).Width + 28;
+                if (tx + sw > x + w)
+                {
+                    tx = x;
+                    y += 20;
+                }
+                bool on = _typeFilter == k;
+                var cell = new Rectangle(tx, y - 2, Math.Min(sw, x + w - tx), 18);
+                if (on)
+                {
+                    using (var path = RoundRect(cell, 3))
+                    {
+                        using (var br = new SolidBrush(Color.FromArgb(40, Types.Colors[k].R, Types.Colors[k].G, Types.Colors[k].B)))
+                            g.FillPath(br, path);
+                        using (var pn = new Pen(Color.FromArgb(180, Types.Colors[k].R, Types.Colors[k].G, Types.Colors[k].B)))
+                            g.DrawPath(pn, path);
+                    }
+                }
+                using (var br = new SolidBrush(Types.Colors[k]))
+                    g.FillRectangle(br, tx + 4, y + 1, 10, 10);
+                Txt(g, s, _fSmall, new Point(tx + 18, y - 2), on ? P.Ink : P.InkSoft, TextFormatFlags.NoPrefix);
+                _legendRects.Add(cell);
+                _legendKeys.Add(k);
+                tx += sw + 6;
             }
             y += 26;
             using (var pn = new Pen(Color.FromArgb(226, 214, 188))) g.DrawLine(pn, x, y, x + w, y);
@@ -834,10 +934,17 @@ namespace FileArchaeologist
             int listTop = y;
             _rowYBase = listTop;
             int listH = _areaPnl.Bottom - 14 - listTop;
-            int count = L.Items.Count;
+            int count = _panel.Count;
             int maxScroll = Math.Max(0, count * rowH - listH);
             if (_fileScroll > maxScroll) _fileScroll = maxScroll;
             if (_fileScroll < 0) _fileScroll = 0;
+
+            if (count == 0)
+            {
+                Txt(g, _typeFilter >= 0 ? "这一类没有文件。" : "这一层没有留存文件。",
+                    _fSmall, new Point(x, listTop + 6), P.InkFaint, TextFormatFlags.NoPrefix);
+                return;
+            }
 
             var clip = new Rectangle(x, listTop, w, listH);
             var oldClip = g.Clip;
@@ -850,7 +957,7 @@ namespace FileArchaeologist
             {
                 int ry = listTop + i * rowH - _fileScroll;
                 _rowY.Add(ry);
-                var it = L.Items[i];
+                var it = _panel[i];
                 if (i % 2 == 0)
                     using (var br = new SolidBrush(Color.FromArgb(24, 160, 140, 100)))
                         g.FillRectangle(br, x - 6, ry, w + 12, rowH);

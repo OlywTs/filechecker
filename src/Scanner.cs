@@ -143,6 +143,7 @@ namespace FileArchaeologist
                     {
                         long len = f.Length;
                         DateTime mt = f.LastWriteTime;
+                        if (mt > DateTime.Now) mt = DateTime.Now;   // 未来时间戳统一压到今天
                         string ext = System.IO.Path.GetExtension(f.Name);
                         int type = Types.Classify(ext);
 

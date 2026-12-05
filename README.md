@@ -10,6 +10,8 @@
 - **连续岩层**：整段时间轴是一整块岩石，颜色自上而下由浅到深；提示线分段（近 1 个月 / 1–3 月 / 3–6 月 / 6–12 月 / 之后按年），段越深越久远
 - **真石头质感**：岩块贴的是真实岩石材质（暖赭石调），叠了沉积层理线、小碎石，还随机嵌着菊石 / 贝壳 / 三叶虫的化石印痕
 - **类型比例条**：每段右侧一条彩色比例条，10 类文件类型各自占多少一目了然
+- **排序与筛选**：右侧清单可按「大小 / 时间 / 类型」排序，点类型图例只看某一类（再点一次取消）
+- **盘容量占比**：左上角常驻小牌，显示当前盘已用比例与已用容量
 - **日期钉**：在岩层上点一下，就钉住那一刻的日期（红色提示线 + 日期牌），鼠标移开也不消失，点别处才换
 - **拖动日期线**：左键按住岩层上下拖，判定线跟着鼠标走，日期牌和右侧清单实时更新；拖到上下边缘会自动滚动
 - **摊开清单**：点任意一段，右侧摊开该时间段的文件列表（类型徽章 + 文件名 + 大小 + 多久没动）
@@ -35,10 +37,11 @@
 **方式二**：命令行手动执行
 
 ```
-C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /codepage:65001 /target:winexe /out:FileArchaeologist.exe /optimize+ /resource:assets\strata.jpg,FileArchaeologist.strata.jpg /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /recurse:src\*.cs
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /codepage:65001 /target:winexe /out:FileArchaeologist.exe /optimize+ /win32icon:assets\app.ico /resource:assets\strata.jpg,FileArchaeologist.strata.jpg /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /recurse:src\*.cs
 ```
 
 > `/resource:assets\strata.jpg` 这一步不能省——岩石材质是**嵌进 exe** 的，少了它程序照样能跑，但岩层会退回纯色渐变。
+> `/win32icon:assets\app.ico` 给 exe 加图标（像素风镐头）；版本信息在 `src/AssemblyInfo.cs` 里改。
 
 ## 技术栈
 
@@ -51,8 +54,9 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /codepage:65001 
 ```
 src/
   Program.cs         入口（含 DPI-aware 声明，高 DPI 下文字不发糊）
+  AssemblyInfo.cs    版本信息（v2.0.0）
   MainForm.cs        生命周期、布局、扫描控制、图层构建、交互、材质加载
-  MainForm.Paint.cs  全部绘制（岩层材质、层理化石、日期钉、面板）
+  MainForm.Paint.cs  全部绘制（岩层材质、层理化石、日期钉、面板、盘容量牌）
   MainForm.Open.cs   打开文件 / 资源管理器定位
   Scanner.cs         多线程磁盘扫描
   Cache.cs           缓存读写（存 %LOCALAPPDATA%\FileArchaeologist\cache.dat）
@@ -61,6 +65,7 @@ src/
   Palette.cs         配色
 assets/
   strata.jpg         岩石材质（编译时用 /resource 嵌进 exe）
+  app.ico            程序图标（像素风镐子凿石头，6 种尺寸）
 ```
 
 ## 许可
