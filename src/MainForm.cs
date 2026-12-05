@@ -50,7 +50,7 @@ namespace FileArchaeologist
         int _rowYBase;
 
         // 布局常量（标签列 / 列表行高）
-        const int LabelW = 92;
+        const int LabelW = 190;   // 左侧留出整列宽度放类型占比饼图
         const int RowH = 30;
 
         // 拖动日期判定线
@@ -66,7 +66,7 @@ namespace FileArchaeologist
         List<int> _legendKeys = new List<int>();
 
         // 左上角常驻：全盘各类文件的体积占比
-        const int PlateH = 138;
+        const int PlateH = 136;
         string _duRoot = "";
         long _duTotal, _duFree;
         DateTime _duAt = DateTime.MinValue;
