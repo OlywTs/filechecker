@@ -21,6 +21,7 @@ namespace FileArchaeologist
         public int Count;
         public long Bytes;
         public int[] Types = new int[10];
+        public long[] TypeBytes = new long[10];
         public List<FileItem> Items = new List<FileItem>();
     }
 

@@ -18,7 +18,7 @@ namespace FileArchaeologist
                 if (!File.Exists(FilePath)) return null;
                 var lines = File.ReadAllLines(FilePath, Encoding.UTF8);
                 if (lines.Length < 5) return null;
-                if (lines[0] != "FA1") return null;
+                if (lines[0] != "FA2") return null;
 
                 var r = new ScanResult();
                 r.Root = lines[1];
@@ -40,6 +40,11 @@ namespace FileArchaeologist
                         b.Bytes = long.Parse(parts[3]);
                         string[] ts = parts[4].Split(',');
                         for (int k = 0; k < 10 && k < ts.Length; k++) b.Types[k] = int.Parse(ts[k]);
+                        if (parts.Length >= 6)
+                        {
+                            string[] bs = parts[5].Split(',');
+                            for (int k = 0; k < 10 && k < bs.Length; k++) b.TypeBytes[k] = long.Parse(bs[k]);
+                        }
                         r.Days[day] = b;
                     }
                     else if (parts[0] == "I" && parts.Length >= 6)
@@ -92,7 +97,7 @@ namespace FileArchaeologist
                 if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
                 using (var sw = new StreamWriter(FilePath, false, new UTF8Encoding(false)))
                 {
-                    sw.WriteLine("FA1");
+                    sw.WriteLine("FA2");
                     sw.WriteLine(r.Root);
                     sw.WriteLine(r.ScanTime.Ticks);
                     sw.WriteLine(r.TotalFiles);
@@ -107,6 +112,12 @@ namespace FileArchaeologist
                         {
                             if (i > 0) sb.Append(',');
                             sb.Append(b.Types[i]);
+                        }
+                        sb.Append('\t');
+                        for (int i = 0; i < 10; i++)
+                        {
+                            if (i > 0) sb.Append(',');
+                            sb.Append(b.TypeBytes[i]);
                         }
                         sw.WriteLine(sb.ToString());
                     }

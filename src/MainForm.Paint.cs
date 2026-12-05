@@ -309,48 +309,92 @@ namespace FileArchaeologist
         }
 
         // 左栏常驻小牌：这个盘用了多少 / 一共多少
+        // 左上角常驻：整个盘里各类文件按体积的占比（甜甜圈图 + 图例）
         void DrawDiskPlate(Graphics g, Rectangle area)
         {
-            RefreshDiskUsage();
-            var plate = new Rectangle(area.Left, area.Top, LabelW + 4, PlateH - 10);
-            using (var path = RoundRect(plate, 6))
+            BuildTypeShare();
+            var plate = new Rectangle(area.Left, area.Top, 232, PlateH - 14);
+            using (var path = RoundRect(plate, 8))
             {
-                using (var br = new SolidBrush(Color.FromArgb(252, 250, 245, 232)))
+                using (var br = new SolidBrush(Color.FromArgb(250, 250, 245, 232)))
                     g.FillPath(br, path);
-                using (var pn = new Pen(Color.FromArgb(214, 200, 170)))
+                using (var pn = new Pen(Color.FromArgb(212, 197, 166)))
                     g.DrawPath(pn, path);
             }
 
-            if (_duTotal <= 0)
+            Txt(g, "类型占比", _fSmall, new Point(plate.Left + 14, plate.Top + 9), P.Accent,
+                TextFormatFlags.NoPrefix);
+            string cap = _shareTotal > 0 ? FmtSize(_shareTotal) : "—";
+            Txt(g, cap, _fSmall, new Rectangle(plate.Right - 104, plate.Top + 9, 90, 15), P.InkFaint,
+                TextFormatFlags.Right | TextFormatFlags.NoPrefix);
+
+            if (_shareTotal <= 0)
             {
-                Txt(g, "盘容量未知", _fSmall, new Rectangle(plate.Left + 8, plate.Top + 6, plate.Width - 16, 16),
-                    P.InkFaint, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                Txt(g, "扫描后显示类型占比", _fSmall,
+                    new Rectangle(plate.Left + 14, plate.Top + 46, plate.Width - 28, 18), P.InkFaint,
+                    TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
                 return;
             }
 
-            long used = _duTotal - _duFree;
-            double pct = used / (double)_duTotal;
+            // 甜甜圈
+            var pie = new Rectangle(plate.Left + 14, plate.Top + 32, 82, 82);
+            double a0 = -90.0;
+            for (int k = 0; k < 10; k++)
+            {
+                if (_shareBytes[k] <= 0) continue;
+                double sweep = 360.0 * _shareBytes[k] / (double)_shareTotal;
+                using (var br = new SolidBrush(Types.Colors[k]))
+                    g.FillPie(br, pie, (float)a0, (float)sweep);
+                a0 += sweep;
+            }
+            using (var br = new SolidBrush(Color.FromArgb(250, 250, 245, 232)))
+                g.FillEllipse(br, new Rectangle(pie.Left + 22, pie.Top + 22, pie.Width - 44, pie.Height - 44));
+            using (var pn = new Pen(Color.FromArgb(150, 120, 96, 60)))
+                g.DrawEllipse(pn, pie);
+            using (var pn = new Pen(Color.FromArgb(150, 120, 96, 60)))
+                g.DrawEllipse(pn, new Rectangle(pie.Left + 22, pie.Top + 22, pie.Width - 44, pie.Height - 44));
 
-            Txt(g, _duRoot, _fMono, new Point(plate.Left + 8, plate.Top + 5), P.Accent,
-                TextFormatFlags.NoPrefix);
-            Txt(g, ((int)Math.Round(pct * 100)) + "%", _fSmall,
-                new Rectangle(plate.Right - 44, plate.Top + 5, 36, 16), P.Ink,
-                TextFormatFlags.Right | TextFormatFlags.NoPrefix);
-
-            var bar = new Rectangle(plate.Left + 8, plate.Top + 22, plate.Width - 16, 6);
-            using (var br = new SolidBrush(Color.FromArgb(48, 160, 140, 100)))
-                g.FillRectangle(br, bar);
-            int wUse = (int)Math.Round(bar.Width * pct);
-            if (wUse < 1) wUse = 1;
-            if (wUse > bar.Width) wUse = bar.Width;
-            using (var br = new SolidBrush(P.Accent))
-                g.FillRectangle(br, new Rectangle(bar.Left, bar.Top, wUse, bar.Height));
-
-            Txt(g, FmtSize(used), _fSmall,
-                new Rectangle(plate.Left + 8, plate.Top + 31, plate.Width - 16, 14),
-                P.InkFaint, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            // 图例：取体积最大的 5 类，剩下的合成「其余」
+            int lx = plate.Left + 108;
+            int ly = plate.Top + 34;
+            int shown = 0;
+            long rest = 0;
+            var used = new bool[10];
+            for (int pass = 0; pass < 10; pass++)
+            {
+                int best = -1;
+                long bestV = -1;
+                for (int k = 0; k < 10; k++)
+                {
+                    if (!used[k] && _shareBytes[k] > bestV) { bestV = _shareBytes[k]; best = k; }
+                }
+                if (best < 0 || bestV <= 0) break;
+                used[best] = true;
+                if (shown < 5)
+                {
+                    using (var br = new SolidBrush(Types.Colors[best]))
+                        g.FillRectangle(br, lx, ly + 4, 8, 8);
+                    string s = Types.Names[best] + " " + (_shareBytes[best] * 100.0 / _shareTotal).ToString("0.0") + "%";
+                    Txt(g, s, _fSmall, new Rectangle(lx + 13, ly, plate.Right - lx - 20, 15), P.InkSoft,
+                        TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                    ly += 17;
+                    shown++;
+                }
+                else
+                {
+                    rest += _shareBytes[best];
+                }
+            }
+            for (int k = 0; k < 10; k++) used[k] = false;
+            if (rest > 0 && shown < 6)
+            {
+                using (var br = new SolidBrush(Color.FromArgb(190, 150, 144, 136)))
+                    g.FillRectangle(br, lx, ly + 4, 8, 8);
+                Txt(g, "其余 " + (rest * 100.0 / _shareTotal).ToString("0.0") + "%", _fSmall,
+                    new Rectangle(lx + 13, ly, plate.Right - lx - 20, 15), P.InkFaint,
+                    TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            }
         }
-
         int MaxCount()
         {
             int m = 1;

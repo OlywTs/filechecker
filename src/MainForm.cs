@@ -65,11 +65,15 @@ namespace FileArchaeologist
         List<Rectangle> _legendRects = new List<Rectangle>();
         List<int> _legendKeys = new List<int>();
 
-        // 左侧常驻：当前盘容量占比
-        const int PlateH = 52;
+        // 左上角常驻：全盘各类文件的体积占比
+        const int PlateH = 138;
         string _duRoot = "";
         long _duTotal, _duFree;
         DateTime _duAt = DateTime.MinValue;
+
+        long[] _shareBytes = new long[10];
+        long _shareTotal;
+        bool _shareDirty = true;
 
         // 大文件查找
         bool _bigMode;                          // 是否处于大文件视图
@@ -245,6 +249,7 @@ namespace FileArchaeologist
             _contentH = 0;
             _bands.Clear();
             _pinActive = false;
+            _shareDirty = true;
             InvalidateRockBg();
             Invalidate();
         }
@@ -336,6 +341,7 @@ namespace FileArchaeologist
         void BuildLayers()
         {
             _layers.Clear();
+            _shareDirty = true;
             _top.Clear();
             _hgt.Clear();
             if (_data == null) return;
@@ -530,7 +536,7 @@ namespace FileArchaeologist
         DateTime TimeAt(int screenY)
         {
             if (_bands.Count == 0) return DateTime.Today;
-            int contentY = screenY - (_areaTl.Top + 6 - _scrollY);
+            int contentY = screenY - (_areaTl.Top + PlateH + 6 - _scrollY);
             foreach (var b in _bands)
             {
                 if (contentY >= b.Top && contentY <= b.Top + b.Height)
@@ -583,6 +589,25 @@ namespace FileArchaeologist
         bool InRock(int mx, int my)
         {
             return RockRect().Contains(mx, my);
+        }
+
+        // 全盘按类型的体积汇总（饼图数据；数据或缓存变了才重算）
+        void BuildTypeShare()
+        {
+            if (!_shareDirty) return;
+            _shareDirty = false;
+            _shareTotal = 0;
+            for (int i = 0; i < 10; i++) _shareBytes[i] = 0;
+            if (_data == null) return;
+            foreach (var kv in _data.Days)
+            {
+                var b = kv.Value;
+                for (int i = 0; i < 10; i++)
+                {
+                    _shareBytes[i] += b.TypeBytes[i];
+                    _shareTotal += b.TypeBytes[i];
+                }
+            }
         }
 
         // 左栏常驻：当前盘的容量占比（每 20 秒最多重算一次）
@@ -670,7 +695,7 @@ namespace FileArchaeologist
                 if (e.Y < rockTop + 18) _scrollY = Math.Max(0, _scrollY - 12);
                 else if (e.Y > _areaTl.Bottom - 18)
                 {
-                    int maxS = Math.Max(0, _contentH - (_areaTl.Height - 12));
+                    int maxS = Math.Max(0, _contentH - (_areaTl.Height - PlateH - 12));
                     _scrollY = Math.Min(maxS, _scrollY + 12);
                 }
                 SetPin(e.Y);
@@ -698,7 +723,7 @@ namespace FileArchaeologist
             }
             _scrollY -= e.Delta > 0 ? 90 : -90;
             if (_scrollY < 0) _scrollY = 0;
-            int maxS = Math.Max(0, _contentH - (_areaTl.Height - 12));
+            int maxS = Math.Max(0, _contentH - (_areaTl.Height - PlateH - 12));
             if (_scrollY > maxS) _scrollY = maxS;
             Invalidate();
         }

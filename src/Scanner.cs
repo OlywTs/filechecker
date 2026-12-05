@@ -65,6 +65,7 @@ namespace FileArchaeologist
                     dst.Count += src.Count;
                     dst.Bytes += src.Bytes;
                     for (int i = 0; i < 10; i++) dst.Types[i] += src.Types[i];
+                    for (int i = 0; i < 10; i++) dst.TypeBytes[i] += src.TypeBytes[i];
                     int room = 400 - dst.Items.Count;
                     if (room > 0)
                     {
@@ -241,6 +242,7 @@ namespace FileArchaeologist
                             b.Count++;
                             b.Bytes += len;
                             b.Types[type]++;
+                            b.TypeBytes[type] += len;
 
                             if (b.Items.Count < 400)
                             {
